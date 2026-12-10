@@ -7,9 +7,11 @@ import { useState, type CSSProperties } from "react";
 import { observeIntersection } from "../../lib/observeIntersection";
 import { cn } from "../../lib/utils";
 import { prepareVideoFirstFrame } from "../../lib/videoFirstFrame";
+import type { MediaPlaybackOrigin } from "../../mediaPlaybackStore";
 import { Button } from "../ui/button";
 import { OpenMediaLink } from "./OpenMediaLink";
 import { MediaActions, type MediaActionSource } from "./MediaActions";
+import { useMediaHandoff } from "./mediaHandoff";
 
 interface MediaVideoPlayerProps {
   readonly src: string | null;
@@ -28,6 +30,7 @@ interface MediaVideoPlayerProps {
   readonly copyMarkdown?: string | undefined;
   readonly onRetry?: (() => Promise<unknown>) | undefined;
   readonly actionsSource?: MediaActionSource | undefined;
+  readonly origin?: MediaPlaybackOrigin | null | undefined;
 }
 
 export function MediaVideoPlayer({
@@ -47,6 +50,7 @@ export function MediaVideoPlayer({
   copyMarkdown,
   onRetry,
   actionsSource,
+  origin,
 }: MediaVideoPlayerProps) {
   const gt = useGT();
   const [playbackSource, setPlaybackSource] = useState<{
@@ -62,6 +66,7 @@ export function MediaVideoPlayer({
   const sourceRevision = playbackSource === null ? revision : playbackSource.revision;
   const failed = src !== null ? failedSrc === src : sourceFailed;
   const preloaded = preloadedSrc === src || typeof IntersectionObserver === "undefined";
+  const handOff = useMediaHandoff({ kind: "video", title: label, src, origin });
 
   // Re-signing must not reload a loaded source. Changed files load once playback pauses.
   if (
@@ -77,6 +82,7 @@ export function MediaVideoPlayer({
 
   // Retry and failure remount the element, so its listeners live and die with it.
   const attachVideo = (video: HTMLVideoElement) => {
+    const detachHandoff = handOff(video);
     const pauseWhenHidden = () => {
       // Native fullscreen can hide the inline page while this video is still visible.
       const fullscreen =
@@ -91,6 +97,7 @@ export function MediaVideoPlayer({
       document.removeEventListener("visibilitychange", pauseWhenHidden);
       document.removeEventListener("fullscreenchange", pauseWhenHidden);
       video.removeEventListener("webkitendfullscreen", pauseWhenHidden);
+      detachHandoff?.();
       video.pause();
       // A detached element's pause event never reaches onPause.
       setPlaying(false);

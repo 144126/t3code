@@ -49,6 +49,7 @@ import { localFileUrl } from "./archiveImageUrl";
 import { BinaryFilePreview } from "./BinaryFilePreview";
 import { PreviewImage } from "./PreviewImage";
 import { AudioPreview, browserCanPlayAudio } from "./AudioPreview";
+import { useMediaHandoff } from "../media/mediaHandoff";
 import { BrowserDocumentFrame } from "./BrowserDocumentFrame";
 import { DelimitedTablePreview } from "./DelimitedTablePreview";
 import {
@@ -456,18 +457,19 @@ export function AttachmentFilePreview(props: {
       }
     />
   ) : kind === "audio" && browserCanPlayAudio(props) ? (
-    <AudioPreview src={url} name={props.name} onError={() => setError(gt`Unable to load audio.`)} />
+    <AudioPreview
+      src={url}
+      name={props.name}
+      origin={{ threadRef: props.threadRef, filePath: props.name }}
+      onError={() => setError(gt`Unable to load audio.`)}
+    />
   ) : kind === "video" ? (
-    <div className="flex min-h-0 flex-1 items-center justify-center bg-black">
-      <video
-        controls
-        playsInline
-        src={url}
-        aria-label={props.name}
-        className="max-h-full max-w-full"
-        onError={() => setError(gt`Unable to load video.`)}
-      />
-    </div>
+    <AttachmentVideoPreview
+      url={url}
+      name={props.name}
+      threadRef={props.threadRef}
+      onError={() => setError(gt`Unable to load video.`)}
+    />
   ) : kind === "image" ? (
     <PreviewImage
       key={url}
@@ -642,6 +644,33 @@ export function AttachmentFilePreview(props: {
         </FileSurfaceNotice>
       ) : null}
       {body}
+    </div>
+  );
+}
+
+function AttachmentVideoPreview(props: {
+  readonly url: string;
+  readonly name: string;
+  readonly threadRef: ScopedThreadRef;
+  readonly onError: () => void;
+}) {
+  const handOff = useMediaHandoff({
+    kind: "video",
+    title: props.name,
+    src: props.url,
+    origin: { threadRef: props.threadRef, filePath: props.name },
+  });
+  return (
+    <div className="flex min-h-0 flex-1 items-center justify-center bg-black">
+      <video
+        ref={handOff}
+        controls
+        playsInline
+        src={props.url}
+        aria-label={props.name}
+        className="max-h-full max-w-full"
+        onError={props.onError}
+      />
     </div>
   );
 }

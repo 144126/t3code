@@ -480,6 +480,7 @@ function WorkspaceVideoPreview(props: {
         className="flex h-full min-h-0 w-full max-w-5xl items-center justify-center"
         videoClassName="aspect-auto max-h-full w-auto max-w-full"
         onRetry={refreshAssetUrl}
+        origin={{ threadRef: props.threadRef, filePath: props.name }}
         actionsSource={{
           kind: "video",
           name: props.name,
@@ -540,6 +541,7 @@ function WorkspaceAudioPreview(props: {
       src={url}
       name={props.name}
       revision={revision}
+      origin={{ threadRef: props.threadRef, filePath: props.name }}
       onError={() => setFailedUrl(url)}
     />
   );

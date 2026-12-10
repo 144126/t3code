@@ -4,9 +4,11 @@ import { createContext, useContext, useRef, useState } from "react";
 import { audioMimeTypeFromExtension } from "@t3tools/shared/mediaPreview";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
+import type { MediaPlaybackOrigin } from "~/mediaPlaybackStore";
 import { ContextChip, ContextChipAction, ContextChipLabel } from "../ContextChip";
 import { middleTruncateAttachmentName } from "../composerInlineChip";
 import { Spinner } from "../ui/spinner";
+import { useMediaHandoff } from "../media/mediaHandoff";
 
 export const AudioPreviewUnmountContext = createContext<((audio: HTMLAudioElement) => void) | null>(
   null,
@@ -31,6 +33,7 @@ type AudioPreviewProps = {
   readonly failed?: boolean;
   readonly onOpen?: (() => void) | undefined;
   readonly onRetry?: () => void;
+  readonly origin?: MediaPlaybackOrigin | null;
 };
 
 export function AudioPreview(props: AudioPreviewProps) {
@@ -43,8 +46,19 @@ export function AudioPreview(props: AudioPreviewProps) {
 
 function StandardAudioPreview(props: AudioPreviewProps) {
   const onUnmount = useContext(AudioPreviewUnmountContext);
+  const handOff = useMediaHandoff({
+    kind: "audio",
+    title: props.name,
+    src: props.src,
+    origin: props.origin,
+  });
   const audioRef = useStableCallback((audio: HTMLAudioElement | null) => {
-    if (audio) return () => onUnmount?.(audio);
+    if (!audio) return;
+    const detachHandoff = handOff(audio);
+    return () => {
+      detachHandoff?.();
+      onUnmount?.(audio);
+    };
   });
   const [loadedSource, setLoadedSource] = useState<{ src: string; revision: string } | null>(null);
   const [playing, setPlaying] = useState(false);
@@ -87,6 +101,12 @@ function AudioChip(props: AudioPreviewProps) {
   const gt = useGT();
   const audio = useRef<HTMLAudioElement | null>(null);
   const onUnmount = useContext(AudioPreviewUnmountContext);
+  const handOff = useMediaHandoff({
+    kind: "audio",
+    title: props.name,
+    src: props.src,
+    origin: props.origin,
+  });
   const [loadedSource, setLoadedSource] = useState<string | null>(null);
   const src = loadedSource ?? props.src;
   const [playing, setPlaying] = useState(false);
@@ -95,12 +115,15 @@ function AudioChip(props: AudioPreviewProps) {
   const [elapsed, setElapsed] = useState(0);
   const audioRef = useStableCallback((element: HTMLAudioElement | null) => {
     audio.current = element;
-    if (element)
+    if (element) {
+      const detachHandoff = handOff(element);
       return () => {
+        detachHandoff?.();
         element.pause();
         onUnmount?.(element);
         audio.current = null;
       };
+    }
   });
   const loading = !props.failed && !ready;
   const open = props.onOpen ?? (props.failed ? props.onRetry : undefined);

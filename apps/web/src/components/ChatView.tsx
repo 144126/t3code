@@ -166,10 +166,12 @@ import {
   use,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
 import { BackgroundThreadContext } from "./chat/backgroundThread";
+import { MediaOriginContext } from "./media/mediaHandoff";
 import { WorkspaceMutationIdContext } from "./chat/ChatMarkdownMedia";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import {
@@ -3939,6 +3941,10 @@ export default function ChatView(props: ChatViewProps) {
     worktreePath: detailsWorktreePath,
   } = activeThread;
   const detailsTaskList = embedded ? null : findLatestTaskList(serverProjection);
+  const mediaOrigin = useMemo(
+    () => ({ threadRef: activeThreadRef, filePath: null }),
+    [activeThreadRef],
+  );
 
   const content = (
     <div
@@ -4749,14 +4755,16 @@ export default function ChatView(props: ChatViewProps) {
     </div>
   );
   return (
-    <FileMetadataThreadProvider
-      threadRef={activeThreadRef}
-      cwd={activeWorkspaceRoot}
-      checkpoints={serverProjection?.checkpoints}
-      checkpointScopes={serverProjection?.checkpointScopes}
-    >
-      {content}
-    </FileMetadataThreadProvider>
+    <MediaOriginContext.Provider value={mediaOrigin}>
+      <FileMetadataThreadProvider
+        threadRef={activeThreadRef}
+        cwd={activeWorkspaceRoot}
+        checkpoints={serverProjection?.checkpoints}
+        checkpointScopes={serverProjection?.checkpointScopes}
+      >
+        {content}
+      </FileMetadataThreadProvider>
+    </MediaOriginContext.Provider>
   );
 }
 

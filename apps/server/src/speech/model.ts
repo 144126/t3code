@@ -1,5 +1,6 @@
 import type { EnvironmentSpeechModel } from "@t3tools/contracts";
 import catalog from "./catalog.json" with { type: "json" };
+import { FLUID_SPEECH_MODEL_ID } from "./FluidSpeech.ts";
 
 export type SpeechModel = {
   readonly id: string;
@@ -19,14 +20,32 @@ export type SpeechModel = {
   readonly supportsTranslation: boolean;
 };
 
-// Scores remain required by the wire schema but are not displayed.
-export const SPEECH_MODELS: readonly SpeechModel[] = catalog.models.map((model) => ({
-  ...model,
+// Local ONNX model run by FluidSpeech; its files live outside T3 Code's download store.
+export const FLUID_SPEECH_MODEL: SpeechModel = {
+  id: FLUID_SPEECH_MODEL_ID,
+  revision: "local",
+  name: "Fluid Speech Pro",
+  description: "Local Fluid ONNX speech model, tuned for this machine",
+  filename: FLUID_SPEECH_MODEL_ID,
+  size: 0,
+  sha256: "",
+  languages: ["en"],
   accuracy: 0,
   speed: 0,
-}));
+  benchmark: { accuracy: {}, secondsPer30s: { accelerated: null } },
+  recommended: true,
+  supportsStreaming: false,
+  supportsLanguageDetection: false,
+  supportsTranslation: false,
+};
 
-export const DEFAULT_SPEECH_MODEL_ID = "handy-computer/parakeet-unified-en-0.6b-gguf";
+// Scores remain required by the wire schema but are not displayed.
+export const SPEECH_MODELS: readonly SpeechModel[] = [
+  ...catalog.models.map((model) => ({ ...model, accuracy: 0, speed: 0 })),
+  FLUID_SPEECH_MODEL,
+];
+
+export const DEFAULT_SPEECH_MODEL_ID = FLUID_SPEECH_MODEL_ID;
 export const getSpeechModel = (modelId: string): SpeechModel | undefined =>
   SPEECH_MODELS.find((model) => model.id === modelId);
 

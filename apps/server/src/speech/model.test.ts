@@ -5,7 +5,9 @@ import { DEFAULT_SPEECH_MODEL_ID, getSpeechModel, SPEECH_MODELS } from "./model.
 
 it("offers the full eligible catalog through one canonical registry", () => {
   const ids = new Set(SPEECH_MODELS.map((model) => model.id));
-  expect(ids).toEqual(new Set(catalog.models.map((model) => model.id)));
+  expect(ids).toEqual(
+    new Set([...catalog.models.map((model) => model.id), "fluid-speech-pro"]),
+  );
   expect(ids.size).toBe(SPEECH_MODELS.length);
   expect(new Set(SPEECH_MODELS.map((model) => model.filename)).size).toBe(SPEECH_MODELS.length);
   expect(getSpeechModel(DEFAULT_SPEECH_MODEL_ID)).toBeDefined();
