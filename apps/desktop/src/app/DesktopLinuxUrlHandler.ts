@@ -388,6 +388,9 @@ export const make = Effect.gen(function* () {
     if (environment.platform !== "linux") {
       return;
     }
+    // A fork can own the scheme through its own integration entry; then the hidden
+    // URL-only entry would only add a second entry to app launchers.
+    if (process.env.T3CODE_SKIP_URL_HANDLER_ENTRY === "1") return;
     yield* writeDesktopEntry;
     if (!environment.isPackaged) return;
 
