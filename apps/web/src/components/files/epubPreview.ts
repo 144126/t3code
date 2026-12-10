@@ -197,6 +197,7 @@ const shortTitle = (value: string) =>
     .replace(/[\uD800-\uDBFF]$/, "") || undefined;
 
 function navLabelText(node: XmlNode): string {
+  if (node.name === "br") return " ";
   if (node.name === "img")
     return node.attrs.alt?.trim() ? node.attrs.alt : (node.attrs.title ?? "");
   return node.name === "#text" ? node.text : node.children.map(navLabelText).join("");
@@ -925,9 +926,12 @@ export async function openEpub(archive: JSZip) {
         if (tag !== "source" && node.attrs.muted !== undefined) props += " muted";
         if (tag === "video") {
           props += " playsinline";
-          const posterHref = node.attrs.poster ?? "";
-          const poster = await resource(localPath(archive, base, posterHref));
-          if (poster) props += attr("poster", poster + urlFragment(posterHref));
+          const posterHref = (node.attrs.poster ?? "").trim();
+          const embedded = /^data:/i.test(posterHref);
+          const poster = embedded
+            ? embeddedAsset(posterHref, "raster")
+            : await resource(localPath(archive, base, posterHref));
+          if (poster) props += attr("poster", poster + (embedded ? "" : urlFragment(posterHref)));
         }
       }
       if (namespace === undefined && tag === "track") {
