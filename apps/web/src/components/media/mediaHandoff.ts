@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useRef } from "react";
+import { createContext, useContext, useEffect, useRef } from "react";
 
 import {
   EMPTY_MEDIA_ORIGIN,
@@ -30,11 +30,8 @@ export interface MediaHandoffDescriptor {
 }
 
 /**
- * Ref callback for a media element that keeps playback alive when its view
- * unmounts or is hidden. While the element is shown it owns playback; when it
- * goes away it hands the current source, position and volume to the global
- * host, and a view that comes back takes playback over instead of starting a
- * second copy.
+ * Ref callback for a media element: hands playback to the global host when the
+ * view unmounts or hides, and takes it back when the view returns.
  */
 export function useMediaHandoff(
   descriptor: MediaHandoffDescriptor,
@@ -43,7 +40,11 @@ export function useMediaHandoff(
   const visible = useContext(MediaViewVisibilityContext);
   const origin = descriptor.origin ?? contextOrigin;
   const latest = useRef({ descriptor, origin });
-  latest.current = { descriptor, origin };
+  // Ref writes belong after render; the callbacks below only read them later.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mirrors media metadata for event handlers that outlive the render that created them.
+  useEffect(() => {
+    latest.current = { descriptor, origin };
+  });
   const key = mediaPlaybackKey({
     kind: descriptor.kind,
     title: descriptor.title,
@@ -53,7 +54,7 @@ export function useMediaHandoff(
   const elementRef = useRef<HTMLMediaElement | null>(null);
   const detachRef = useRef<(() => void) | null>(null);
 
-  const handOff = useCallback((element: HTMLMediaElement) => {
+  const handOff = (element: HTMLMediaElement) => {
     if (element.paused || element.ended) return;
     const src = element.currentSrc || element.src;
     if (!src) return;
@@ -69,72 +70,64 @@ export function useMediaHandoff(
       playbackRate: element.playbackRate,
     });
     element.pause();
-  }, []);
+  };
 
-  const takeOver = useCallback(
-    (element: HTMLMediaElement) => {
-      const takeover = useMediaPlaybackStore.getState().takeOver(key);
-      if (!takeover) return;
-      const resume = () => {
-        try {
-          element.currentTime = takeover.currentTime;
-        } catch {
-          // A seek before metadata is refused; the element still starts over.
-        }
-        if (!takeover.playing) return;
-        void element.play().catch(() => {
-          // Autoplay refused: keep the medium alive in the host rather than stopping it.
-          const { descriptor: current, origin: currentOrigin } = latest.current;
-          const src = element.currentSrc || element.src;
-          if (!src) return;
-          useMediaPlaybackStore.getState().play({
-            kind: current.kind,
-            title: current.title,
-            src,
-            origin: currentOrigin,
-            currentTime: takeover.currentTime,
-            volume: element.volume,
-            muted: element.muted,
-            playbackRate: element.playbackRate,
-          });
+  const takeOver = (element: HTMLMediaElement) => {
+    const takeover = useMediaPlaybackStore.getState().takeOver(key);
+    if (!takeover) return;
+    const resume = () => {
+      try {
+        element.currentTime = takeover.currentTime;
+      } catch {
+        // A seek before metadata is refused; the element still starts over.
+      }
+      if (!takeover.playing) return;
+      void element.play().catch(() => {
+        // Autoplay refused: keep the medium alive in the host rather than stopping it.
+        const { descriptor: current, origin: currentOrigin } = latest.current;
+        const src = element.currentSrc || element.src;
+        if (!src) return;
+        useMediaPlaybackStore.getState().play({
+          kind: current.kind,
+          title: current.title,
+          src,
+          origin: currentOrigin,
+          currentTime: takeover.currentTime,
+          volume: element.volume,
+          muted: element.muted,
+          playbackRate: element.playbackRate,
         });
-      };
-      if (element.readyState >= 1) resume();
-      else element.addEventListener("loadedmetadata", resume, { once: true });
-    },
-    [key],
-  );
+      });
+    };
+    if (element.readyState >= 1) resume();
+    else element.addEventListener("loadedmetadata", resume, { once: true });
+  };
 
-  const attachView = useCallback(
-    (element: HTMLMediaElement) => {
-      if (detachRef.current) return;
-      detachRef.current = useMediaPlaybackStore.getState().attachView(key);
-      takeOver(element);
-    },
-    [key, takeOver],
-  );
+  const attachView = (element: HTMLMediaElement) => {
+    if (detachRef.current) return;
+    detachRef.current = useMediaPlaybackStore.getState().attachView(key);
+    takeOver(element);
+  };
 
-  const detachView = useCallback(() => {
+  const detachView = () => {
     detachRef.current?.();
     detachRef.current = null;
-  }, []);
+  };
 
-  const mediaRef = useCallback(
-    (element: HTMLMediaElement | null) => {
-      if (!element) return;
-      elementRef.current = element;
-      if (visible) attachView(element);
-      return () => {
-        elementRef.current = null;
-        detachView();
-        handOff(element);
-      };
-    },
-    [attachView, detachView, handOff, visible],
-  );
+  const mediaRef = (element: HTMLMediaElement | null) => {
+    if (!element) return;
+    elementRef.current = element;
+    if (visible) attachView(element);
+    return () => {
+      elementRef.current = null;
+      detachView();
+      handOff(element);
+    };
+  };
 
   // The ref callback also changes with visibility, but this keeps a hidden view
   // handing off even if React reuses the same callback instance.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the mounted media element in step with view visibility.
   useEffect(() => {
     const element = elementRef.current;
     if (!element) return;

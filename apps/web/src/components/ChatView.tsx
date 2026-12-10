@@ -166,7 +166,6 @@ import {
   use,
   useEffect,
   useLayoutEffect,
-  useMemo,
   useRef,
   useState,
 } from "react";
@@ -3941,10 +3940,7 @@ export default function ChatView(props: ChatViewProps) {
     worktreePath: detailsWorktreePath,
   } = activeThread;
   const detailsTaskList = embedded ? null : findLatestTaskList(serverProjection);
-  const mediaOrigin = useMemo(
-    () => ({ threadRef: activeThreadRef, filePath: null }),
-    [activeThreadRef],
-  );
+  const mediaOrigin = { threadRef: activeThreadRef, filePath: null };
 
   const content = (
     <div

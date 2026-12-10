@@ -1,6 +1,13 @@
-import { ArrowUpRightIcon, ChevronDownIcon, ChevronUpIcon, PauseIcon, PlayIcon, XIcon } from "lucide-react";
+import {
+  ArrowUpRightIcon,
+  ChevronDownIcon,
+  ChevronUpIcon,
+  PauseIcon,
+  PlayIcon,
+  XIcon,
+} from "lucide-react";
 import { useGT } from "gt-react";
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 
 import { cn } from "~/lib/utils";
@@ -15,6 +22,7 @@ import {
 } from "~/mediaPlaybackStore";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { Button } from "../ui/button";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
 /**
  * The permanent home of media that outlives its conversation or file view.
@@ -30,7 +38,7 @@ export function MediaPlaybackHost() {
   const showVideo =
     active?.kind === "video" && miniPlayerVisible && videoExpanded && active !== null;
 
-  const audioRef = useCallback((element: HTMLAudioElement | null) => {
+  const audioRef = (element: HTMLAudioElement | null) => {
     if (!element) return;
     const unregister = registerMediaHostElement("audio", element);
     const unbind = bindMediaPlaybackEvents(element, "audio");
@@ -38,9 +46,9 @@ export function MediaPlaybackHost() {
       unbind();
       unregister();
     };
-  }, []);
+  };
 
-  const videoRef = useCallback((element: HTMLVideoElement | null) => {
+  const videoRef = (element: HTMLVideoElement | null) => {
     if (!element) return;
     const unregister = registerMediaHostElement("video", element);
     const unbind = bindMediaPlaybackEvents(element, "video");
@@ -48,9 +56,10 @@ export function MediaPlaybackHost() {
       unbind();
       unregister();
     };
-  }, []);
+  };
 
   // One medium at a time: a new element starting anywhere replaces the host's.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps a document-level play listener in step with the media store while mounted.
   useEffect(() => {
     const onPlay = (event: Event) => {
       const target = event.target;
@@ -104,18 +113,24 @@ export function MediaPlaybackHost() {
             >
               {active.playing ? <PauseIcon /> : <PlayIcon />}
             </Button>
-            <button
-              type="button"
-              onClick={returnToOrigin}
-              disabled={!active.origin.threadRef}
-              className="min-w-0 flex-1 cursor-pointer truncate rounded-sm text-left text-xs font-medium focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-default"
-              title={active.title}
-            >
-              {active.title}
-              <span className="ml-1.5 inline-flex items-center align-[-1px] text-muted-foreground">
-                <ArrowUpRightIcon aria-hidden className="size-3" />
-              </span>
-            </button>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <button
+                    type="button"
+                    onClick={returnToOrigin}
+                    disabled={!active.origin.threadRef}
+                    className="min-w-0 flex-1 cursor-pointer truncate rounded-sm text-left text-xs font-medium focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-default"
+                  />
+                }
+              >
+                {active.title}
+                <span className="ml-1.5 inline-flex items-center align-[-1px] text-muted-foreground">
+                  <ArrowUpRightIcon aria-hidden className="size-3" />
+                </span>
+              </TooltipTrigger>
+              <TooltipPopup>{active.title}</TooltipPopup>
+            </Tooltip>
             {active.kind === "video" ? (
               <Button
                 size="icon-xs"
@@ -159,10 +174,7 @@ export function MediaPlaybackHost() {
   );
 }
 
-function bindMediaPlaybackEvents(
-  element: HTMLMediaElement,
-  kind: MediaPlaybackKind,
-): () => void {
+function bindMediaPlaybackEvents(element: HTMLMediaElement, kind: MediaPlaybackKind): () => void {
   const sync = () => {
     const state = useMediaPlaybackStore.getState();
     const active = state.active;

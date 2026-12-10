@@ -3,6 +3,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import type { SpeechStreamText } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import { createSpeechAudio } from "./audio.ts";
 
@@ -15,7 +16,9 @@ export function isFluidSpeechModel(model: { readonly id: string }): boolean {
 }
 
 export function fluidModelDirectory(home: string): string {
-  return process.env.T3_FLUID_MODEL_DIR?.trim() || NodePath.join(home, "models", "fluid-speech-pro");
+  return (
+    process.env.T3_FLUID_MODEL_DIR?.trim() || NodePath.join(home, "models", "fluid-speech-pro")
+  );
 }
 
 export function resolveFluidPython(home: string): string {
@@ -25,7 +28,7 @@ export function resolveFluidPython(home: string): string {
     NodePath.join(home, ".venvs", "voice", "bin", "python"),
     NodePath.join(home, ".venvs", "voice", "Scripts", "python.exe"),
   ].find((candidate) => NodeFS.existsSync(candidate));
-  return voice ?? (process.platform === "win32" ? "python" : "python3");
+  return voice ?? (HostProcess.Platform.defaultValue() === "win32" ? "python" : "python3");
 }
 
 export function fluidModelReady(directory: string): boolean {
@@ -70,7 +73,8 @@ export function fluidPythonProblem(home: string): string | null {
     timeout: 20_000,
     encoding: "utf8",
   });
-  const stderr = typeof result.stderr === "string" ? result.stderr : (result.stderr?.toString() ?? "");
+  const stderr =
+    typeof result.stderr === "string" ? result.stderr : (result.stderr?.toString() ?? "");
   const detail = (stderr || result.error?.message || "").trim().split("\n").at(-1);
   const problem =
     result.status === 0
@@ -177,11 +181,7 @@ class FluidWorker {
 
   private receive(chunk: string) {
     this.buffer += chunk;
-    for (
-      let index = this.buffer.indexOf("\n");
-      index >= 0;
-      index = this.buffer.indexOf("\n")
-    ) {
+    for (let index = this.buffer.indexOf("\n"); index >= 0; index = this.buffer.indexOf("\n")) {
       const line = this.buffer.slice(0, index);
       this.buffer = this.buffer.slice(index + 1);
       let reply: Reply | undefined;
@@ -249,11 +249,7 @@ export type FluidSpeechModel = {
   readonly supportsLongForm: boolean;
   readonly supportsTranslation: boolean;
   readonly supportsVocabulary: boolean;
-  readonly begin: (
-    options: unknown,
-    filterSilence: boolean,
-    vadPath?: string,
-  ) => Promise<void>;
+  readonly begin: (options: unknown, filterSilence: boolean, vadPath?: string) => Promise<void>;
   readonly feed: (
     pcm: Float32Array,
   ) => Promise<{ readonly revision: number; readonly text: SpeechStreamText | null }>;
