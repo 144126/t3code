@@ -1,5 +1,6 @@
 import { expect, it } from "vite-plus/test";
 import {
+  extractReadAloudVoiceBlock,
   readAloudPosition,
   readAloudShownText,
   readAloudSourceAtShown,
@@ -11,6 +12,7 @@ import {
   splitReadAloudSpans,
   splitReadAloudText,
   spokenWordAt,
+  stripReadAloudVoiceBlock,
 } from "./readAloud.ts";
 
 it("reads visible prose and identifiers without link targets or fenced code", () => {
@@ -416,4 +418,39 @@ it("picks speech up from the start of a word's sentence, unless that runs too lo
     expect(readAloudSentenceStart(spoken, spoken.indexOf(word))).toBe(spoken.indexOf(sentence));
   const long = `${"word ".repeat(100)}end`;
   expect(readAloudSentenceStart(long, long.indexOf("end"))).toBe(long.indexOf("end"));
+});
+
+it("extracts and strips model-authored voice blocks while ignoring fenced examples", () => {
+  const withVoice = [
+    "Here is the **result** in `src/app.ts`.",
+    "",
+    "- Step 1",
+    "- Step 2",
+    "",
+    "<!-- voice",
+    "Here is the result in source app dot T S.",
+    "",
+    "Step one, and step two.",
+    "-->",
+  ].join("\n");
+
+  expect(extractReadAloudVoiceBlock(withVoice)).toBe(
+    "Here is the result in source app dot T S.\n\nStep one, and step two.",
+  );
+  expect(stripReadAloudVoiceBlock(withVoice)).toBe(
+    "Here is the **result** in `src/app.ts`.\n\n- Step 1\n- Step 2",
+  );
+  expect(readAloudText(withVoice, true)).toBe(
+    "Here is the result in source app dot T S.\nStep one, and step two.",
+  );
+
+  // Unclosed trailing voice block while streaming is hidden from view and still extractable.
+  const streaming = "Visible reply.\n\n<!-- voice\nSpoken version in progress";
+  expect(stripReadAloudVoiceBlock(streaming)).toBe("Visible reply.");
+  expect(extractReadAloudVoiceBlock(streaming)).toBe("Spoken version in progress");
+
+  // Voice blocks inside fenced code examples are left untouched and ignored.
+  const fencedExample = "Example:\n\n```markdown\n<!-- voice\nExample spoken text.\n-->\n```\n";
+  expect(extractReadAloudVoiceBlock(fencedExample)).toBeNull();
+  expect(stripReadAloudVoiceBlock(fencedExample)).toBe(fencedExample);
 });

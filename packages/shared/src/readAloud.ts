@@ -290,11 +290,124 @@ const nodeText = (node: RootContent): string =>
  * table row ends in punctuation to keep its pause. With `words.math`, for replies that render
  * formulas, each formula is read as its words; without it, as the text the reply shows.
  */
+const VOICE_BLOCK_QUICK_CHECK = /<!--\s*voice\b/i;
+const VOICE_BLOCK_OPEN = /<!--\s*voice\b:?/gi;
+const FENCE_LINE = /^ {0,3}(`{3,}|~{3,})/;
+
+interface VoiceBlockSpan {
+  readonly start: number;
+  readonly end: number;
+  readonly content: string;
+}
+
+/** Finds `<!-- voice ... -->` blocks outside fenced code blocks (including unclosed trailing blocks). */
+function findReadAloudVoiceBlocks(markdown: string): ReadonlyArray<VoiceBlockSpan> {
+  if (!VOICE_BLOCK_QUICK_CHECK.test(markdown)) return [];
+  const fencedRanges: Array<{ readonly start: number; readonly end: number }> = [];
+  let fenceChar: string | null = null;
+  let fenceLength = 0;
+  let fenceStart = 0;
+  let offset = 0;
+  for (const rawLine of markdown.split("\n")) {
+    const lineEnd = offset + rawLine.length;
+    const match = FENCE_LINE.exec(rawLine);
+    if (fenceChar === null) {
+      if (match?.[1]) {
+        fenceChar = match[1].charAt(0);
+        fenceLength = match[1].length;
+        fenceStart = offset;
+      }
+    } else if (
+      match?.[1] &&
+      match[1].charAt(0) === fenceChar &&
+      match[1].length >= fenceLength &&
+      rawLine.slice(match[0].length).trim().length === 0
+    ) {
+      fencedRanges.push({ start: fenceStart, end: lineEnd });
+      fenceChar = null;
+      fenceLength = 0;
+    }
+    offset = lineEnd + 1;
+  }
+  if (fenceChar !== null) {
+    fencedRanges.push({ start: fenceStart, end: markdown.length });
+  }
+
+  const inFence = (index: number) =>
+    fencedRanges.some((range) => index >= range.start && index < range.end);
+
+  const spans: VoiceBlockSpan[] = [];
+  VOICE_BLOCK_OPEN.lastIndex = 0;
+  let openMatch = VOICE_BLOCK_OPEN.exec(markdown);
+  while (openMatch !== null) {
+    const start = openMatch.index;
+    const contentStart = start + openMatch[0].length;
+    if (!inFence(start)) {
+      const closeIndex = markdown.indexOf("-->", contentStart);
+      const end = closeIndex === -1 ? markdown.length : closeIndex + 3;
+      const content = markdown
+        .slice(contentStart, closeIndex === -1 ? markdown.length : closeIndex)
+        .trim();
+      spans.push({ start, end, content });
+      VOICE_BLOCK_OPEN.lastIndex = end;
+    }
+    openMatch = VOICE_BLOCK_OPEN.exec(markdown);
+  }
+  return spans;
+}
+
+/**
+ * Extracts the model-authored spoken text from a `<!-- voice ... -->` block, if present.
+ * Returns `null` when no non-empty voice block exists outside fenced code blocks.
+ */
+export function extractReadAloudVoiceBlock(markdown: string): string | null {
+  const spans = findReadAloudVoiceBlocks(markdown);
+  for (let index = spans.length - 1; index >= 0; index--) {
+    const content = spans[index]?.content;
+    if (content) return content;
+  }
+  return null;
+}
+
+/**
+ * Removes `<!-- voice ... -->` blocks (including an unclosed trailing block while streaming)
+ * outside fenced code blocks so chat rendering and copy stay clean.
+ */
+export function stripReadAloudVoiceBlock(markdown: string): string {
+  const spans = findReadAloudVoiceBlocks(markdown);
+  if (spans.length === 0) return markdown;
+  let result = "";
+  let cursor = 0;
+  for (const span of spans) {
+    result += markdown.slice(cursor, span.start);
+    cursor = span.end;
+  }
+  result += markdown.slice(cursor);
+  return result.replace(/\n{3,}/g, "\n\n").trimEnd();
+}
+
 export function readAloudSpeech(
   markdown: string,
   skipCodeBlocks: boolean,
   words: ReadAloudWords = {},
 ): ReadAloudSpeech {
+  const voiceBlock = extractReadAloudVoiceBlock(markdown);
+  if (voiceBlock !== null) {
+    const normalized = voiceBlock
+      .split(/\r?\n/)
+      .map((line) => line.replace(/[ \t]+/g, " ").trim())
+      .filter(Boolean)
+      .join("\n");
+    if (normalized) {
+      return {
+        text: normalized,
+        sources: Array.from({ length: normalized.length }, () => ADDED),
+        blocks: [],
+        formulas: [],
+        named: [],
+      };
+    }
+  }
   const speakMath = words.math;
   let text = "";
   const sources: number[] = [];

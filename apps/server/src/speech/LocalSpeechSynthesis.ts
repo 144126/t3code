@@ -39,6 +39,16 @@ import {
   type LocalAlignmentModel,
   type LocalSynthesisModel,
 } from "./localSynthesisWorker.ts";
+import {
+  cleanPhononText,
+  isPhononSpeechModel,
+  loadPhononSpeechModel,
+  PHONON_DEFAULT_VOICE,
+  PHONON_SPEECH_MODEL_ID,
+  PHONON_VOICES,
+  phononModelReady,
+  type PhononSpeechModel,
+} from "./PhononSpeech.ts";
 import { speechSentenceSpans, supertonicText } from "./synthesisAudio.ts";
 
 /** A preset the model names itself, one it reads from its own file, or a speaker it imitates. */
@@ -1446,14 +1456,28 @@ const make = Effect.gen(function* () {
         };
       }),
     );
+    const phononReady = phononModelReady(NodeOS.homedir());
+    const phononModel = {
+      id: PHONON_SPEECH_MODEL_ID,
+      name: "Phonon 31M",
+      description: "Fast local English speech via Gradium Phonon 31M.",
+      voices: [...PHONON_VOICES],
+      languages: ["en"],
+      recommended: true,
+      install: {
+        state: phononReady ? ("installed" as const) : ("downloadable" as const),
+        size: 0,
+      } satisfies SpeechSynthesisModelInstall,
+      speedAppliedByProvider: false,
+    };
     return {
-      defaultModel: LOCAL_SYNTHESIS_MODELS[0]!.id,
+      defaultModel: phononReady ? PHONON_SPEECH_MODEL_ID : LOCAL_SYNTHESIS_MODELS[0]!.id,
       apiKeyProvider: null,
-      supportsModelSelection: LOCAL_SYNTHESIS_MODELS.length > 1,
+      supportsModelSelection: true,
       supportsVoiceSelection: true,
       speedAppliedByProvider: true,
-      models,
-      ...(unavailable ? { error: unavailable } : {}),
+      models: [...models, phononModel],
+      ...(unavailable && !phononReady ? { error: unavailable } : {}),
     } satisfies SpeechSynthesisCatalog;
   });
 
@@ -1532,6 +1556,7 @@ const make = Effect.gen(function* () {
   }, Effect.uninterruptible);
 
   const download = Effect.fn("LocalSpeechSynthesis.download")(function* (modelId: string) {
+    if (isPhononSpeechModel(modelId)) return yield* catalog;
     const exit = yield* Fiber.await(yield* reserve(modelId));
     if (Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)) {
       const cause = Cause.squash(exit.cause);
@@ -1541,6 +1566,7 @@ const make = Effect.gen(function* () {
   });
 
   const cancel = Effect.fn("LocalSpeechSynthesis.cancel")(function* (modelId: string) {
+    if (isPhononSpeechModel(modelId)) return yield* catalog;
     const fiber = transfer?.modelId === modelId ? transfer.fiber : undefined;
     if (fiber) yield* Fiber.interrupt(fiber);
     return yield* catalog;
@@ -1549,13 +1575,19 @@ const make = Effect.gen(function* () {
   // One native request at a time; the worker process holds a single loaded model.
   const permit = yield* Semaphore.make(1);
   let worker: { readonly modelId: string; readonly model: LocalSynthesisModel } | undefined;
+  let phononWorker: PhononSpeechModel | undefined;
   // @effect-diagnostics-next-line abortControllerInEffect:off - The cached worker must also stop on service shutdown.
   const lifetime = new AbortController();
+  const unloadPhononWorker = Effect.promise(async () => {
+    const current = phononWorker;
+    phononWorker = undefined;
+    await current?.dispose();
+  });
   const unloadWorker = Effect.promise(async () => {
     const current = worker;
     worker = undefined;
     await current?.model.dispose();
-  });
+  }).pipe(Effect.andThen(unloadPhononWorker));
   // The aligner has a worker of its own, so words are timed while synthesis continues.
   const alignerPermit = yield* Semaphore.make(1);
   let aligner: LocalAlignmentModel | undefined;
@@ -1693,6 +1725,10 @@ const make = Effect.gen(function* () {
   );
 
   const remove = Effect.fn("LocalSpeechSynthesis.remove")(function* (modelId: string) {
+    if (isPhononSpeechModel(modelId)) {
+      yield* permit.withPermits(1)(unloadPhononWorker);
+      return yield* catalog;
+    }
     if (modelId === WORD_TIMING_MODEL_ID) {
       yield* removeWordTiming;
       return yield* catalog;
@@ -1770,7 +1806,47 @@ const make = Effect.gen(function* () {
     return loaded;
   });
 
+  const ensurePhononWorker = Effect.fnUntraced(function* () {
+    if (phononWorker?.alive) return phononWorker;
+    yield* unloadPhononWorker;
+    const loaded = yield* Effect.tryPromise({
+      try: () =>
+        loadPhononSpeechModel({
+          home: NodeOS.homedir(),
+          threads: Math.max(1, Math.min(4, NodeOS.availableParallelism() - 1)),
+          signal: lifetime.signal,
+        }),
+      catch: (cause) =>
+        new SpeechSynthesisError({ provider: "local", reason: "unavailable", cause }),
+    }).pipe(
+      Effect.tap((model) =>
+        Effect.sync(() => {
+          phononWorker = model;
+        }),
+      ),
+      Effect.uninterruptible,
+    );
+    yield* Effect.logInfo("Loaded the local Phonon 31M speech model.");
+    return loaded;
+  });
+
   const prepare = Effect.fn("LocalSpeechSynthesis.prepare")(function* (modelId: string) {
+    const effectiveModelId =
+      modelId ||
+      (phononModelReady(NodeOS.homedir()) ? PHONON_SPEECH_MODEL_ID : LOCAL_SYNTHESIS_MODELS[0]!.id);
+    if (isPhononSpeechModel(effectiveModelId)) {
+      if (phononWorker?.alive || !phononModelReady(NodeOS.homedir())) return;
+      yield* permit
+        .withPermits(1)(ensurePhononWorker())
+        .pipe(
+          Effect.andThen(Effect.sync(() => Queue.offerUnsafe(idleDeadlines, undefined))),
+          Effect.catchTags({
+            SpeechSynthesisError: (error) =>
+              Effect.logWarning("Local Phonon speech model failed to load.", error),
+          }),
+        );
+      return;
+    }
     const definition = findDefinition(modelId);
     if (!definition || (worker?.model.alive && worker.modelId === definition.id)) return;
     const paths = yield* loadablePaths(definition);
@@ -1791,6 +1867,55 @@ const make = Effect.gen(function* () {
     request: SpeechSynthesisRequest,
     queue: Queue.Queue<SpeechSynthesisPart, SpeechSynthesisError | Cause.Done>,
   ) {
+    const requestedModelId =
+      request.model ||
+      (phononModelReady(NodeOS.homedir()) ? PHONON_SPEECH_MODEL_ID : LOCAL_SYNTHESIS_MODELS[0]!.id);
+    if (isPhononSpeechModel(requestedModelId)) {
+      if (!phononModelReady(NodeOS.homedir()))
+        return yield* new SpeechSynthesisError({ provider: "local", reason: "missing-model" });
+      yield* Effect.acquireRelease(
+        Semaphore.take(permit, 1),
+        () =>
+          Semaphore.release(permit, 1).pipe(
+            Effect.andThen(Effect.sync(() => Queue.offerUnsafe(idleDeadlines, undefined))),
+          ),
+        { interruptible: true },
+      );
+      const model = yield* ensurePhononWorker();
+      const voice = PHONON_VOICES.includes(request.voice as (typeof PHONON_VOICES)[number])
+        ? request.voice
+        : PHONON_DEFAULT_VOICE;
+      const lines = speechSentenceSpans(request.text)
+        .map((line) => ({ ...line, text: cleanPhononText(line.text) }))
+        .filter((line) => line.text.trim());
+      let spokenSeconds = 0;
+      const spoken = model
+        .stream(
+          { lines, voice },
+          (bytes) => Queue.offerUnsafe(queue, bytes),
+          (pcm, rate, span) => {
+            Queue.offerUnsafe(queue, { pcm, rate, startSeconds: spokenSeconds, span });
+            spokenSeconds += pcm.length / rate;
+          },
+        )
+        .then(
+          () => Queue.endUnsafe(queue),
+          (cause) =>
+            Queue.failCauseUnsafe(
+              queue,
+              Cause.fail(
+                new SpeechSynthesisError({ provider: "local", reason: "unavailable", cause }),
+              ),
+            ),
+        );
+      yield* Effect.addFinalizer(() =>
+        Effect.promise(() => {
+          model.cancel();
+          return spoken;
+        }),
+      );
+      return;
+    }
     if (!runtime || !libraryPath)
       return yield* new SpeechSynthesisError({ provider: "local", reason: "unavailable" });
     const definition = findDefinition(request.model);
