@@ -1,6 +1,6 @@
 import type { EnvironmentSpeechModel } from "@t3tools/contracts";
 import catalog from "./catalog.json" with { type: "json" };
-import { FLUID_SPEECH_MODEL_ID } from "./FluidSpeech.ts";
+import { COHERE_SPEECH_MODEL_ID } from "./CohereSpeech.ts";
 
 export type SpeechModel = {
   readonly id: string;
@@ -20,13 +20,13 @@ export type SpeechModel = {
   readonly supportsTranslation: boolean;
 };
 
-// Local LiteRT-LM model run by FluidSpeech; its files live outside T3 Code's download store.
-export const FLUID_SPEECH_MODEL: SpeechModel = {
-  id: FLUID_SPEECH_MODEL_ID,
+// Local LiteRT-LM model run by CohereSpeech; its files live outside T3 Code's download store.
+export const COHERE_SPEECH_MODEL: SpeechModel = {
+  id: COHERE_SPEECH_MODEL_ID,
   revision: "local",
   name: "Cohere Transcribe 2 Nano",
   description: "Local Cohere Transcribe 2 Nano LiteRT-LM speech model",
-  filename: FLUID_SPEECH_MODEL_ID,
+  filename: COHERE_SPEECH_MODEL_ID,
   size: 0,
   sha256: "",
   languages: ["en"],
@@ -42,10 +42,10 @@ export const FLUID_SPEECH_MODEL: SpeechModel = {
 // Scores remain required by the wire schema but are not displayed.
 export const SPEECH_MODELS: readonly SpeechModel[] = [
   ...catalog.models.map((model) => ({ ...model, accuracy: 0, speed: 0 })),
-  FLUID_SPEECH_MODEL,
+  COHERE_SPEECH_MODEL,
 ];
 
-export const DEFAULT_SPEECH_MODEL_ID = FLUID_SPEECH_MODEL_ID;
+export const DEFAULT_SPEECH_MODEL_ID = COHERE_SPEECH_MODEL_ID;
 export const getSpeechModel = (modelId: string): SpeechModel | undefined =>
   SPEECH_MODELS.find((model) => model.id === modelId);
 

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off - the Fluid worker is a killable child process outside the Effect runtime.
+// @effect-diagnostics nodeBuiltinImport:off globalTimers:off - the Cohere worker is a killable child process outside the Effect runtime.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -7,23 +7,23 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import { createSpeechAudio } from "./audio.ts";
 
-export const FLUID_SPEECH_MODEL_ID = "cohere-transcribe-2.0-nano";
+export const COHERE_SPEECH_MODEL_ID = "cohere-transcribe-2.0-nano";
 const COHERE_MODEL_FILE = "cohere-transcribe-2.0-nano_int8.litertlm";
 const MAX_AUDIO_MS = 5 * 60 * 1000;
 const FRAME_SAMPLES = 512;
 
-export function isFluidSpeechModel(model: { readonly id: string }): boolean {
-  return model.id === FLUID_SPEECH_MODEL_ID;
+export function isCohereSpeechModel(model: { readonly id: string }): boolean {
+  return model.id === COHERE_SPEECH_MODEL_ID;
 }
 
-export function fluidModelDirectory(home: string): string {
+export function cohereModelDirectory(home: string): string {
   return (
     process.env.T3_COHERE_MODEL_DIR?.trim() ||
     NodePath.join(home, "models", "litert-community", "cohere-transcribe-2.0-nano")
   );
 }
 
-export function resolveFluidPython(home: string): string {
+export function resolveCoherePython(home: string): string {
   const configured = process.env.T3_COHERE_PYTHON?.trim();
   if (configured) return configured;
   const voice = [
@@ -37,7 +37,7 @@ function cohereModelPath(directory: string): string {
   return NodePath.join(directory, COHERE_MODEL_FILE);
 }
 
-export function fluidModelReady(directory: string): boolean {
+export function cohereModelReady(directory: string): boolean {
   try {
     return (
       NodeFS.existsSync(cohereModelPath(directory)) ||
@@ -49,7 +49,7 @@ export function fluidModelReady(directory: string): boolean {
 }
 
 const sizes = new Map<string, number>();
-export function fluidModelSize(directory: string): number {
+export function cohereModelSize(directory: string): number {
   const cached = sizes.get(directory);
   if (cached !== undefined) return cached;
   let total = 0;
@@ -72,8 +72,8 @@ export function fluidModelSize(directory: string): number {
 
 let pythonProbe: { python: string; problem: string | null } | undefined;
 /** Checks once per Python whether the Cohere runtime can actually import its packages. */
-export function fluidPythonProblem(home: string): string | null {
-  const python = resolveFluidPython(home);
+export function coherePythonProblem(home: string): string | null {
+  const python = resolveCoherePython(home);
   if (pythonProbe?.python === python) return pythonProbe.problem;
   const result = NodeChildProcess.spawnSync(
     python,
@@ -175,7 +175,7 @@ for line in sys.stdin:
 
 type Reply = { readonly ok: boolean; readonly text?: string; readonly error?: string };
 
-class FluidWorker {
+class CohereWorker {
   private readonly child: NodeChildProcess.ChildProcessWithoutNullStreams;
   private readonly waiting: Array<PromiseWithResolvers<Reply>> = [];
   private readonly queue = { current: Promise.resolve() as Promise<unknown> };
@@ -269,7 +269,7 @@ class FluidWorker {
   }
 }
 
-export type FluidSpeechModel = {
+export type CohereSpeechModel = {
   readonly backend: string;
   readonly languages: readonly string[];
   readonly supportsStreaming: boolean;
@@ -291,13 +291,13 @@ export type FluidSpeechModel = {
   readonly dispose: () => Promise<void>;
 };
 
-export async function loadFluidSpeechModel(input: {
+export async function loadCohereSpeechModel(input: {
   readonly modelDirectory: string;
   readonly python: string;
-}): Promise<FluidSpeechModel> {
-  if (!fluidModelReady(input.modelDirectory))
+}): Promise<CohereSpeechModel> {
+  if (!cohereModelReady(input.modelDirectory))
     throw new Error(`Cohere Transcribe 2 Nano is not installed at ${input.modelDirectory}.`);
-  const worker = new FluidWorker(input.python, input.modelDirectory);
+  const worker = new CohereWorker(input.python, input.modelDirectory);
   await worker.warm();
   let audio: ReturnType<typeof createSpeechAudio> | undefined;
   let texts: string[] = [];

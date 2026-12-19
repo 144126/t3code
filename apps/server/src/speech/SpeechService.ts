@@ -30,15 +30,15 @@ import {
 } from "./customWords.ts";
 import { removeSpeechFillerWords } from "./fillerWords.ts";
 import {
-  fluidModelDirectory,
-  fluidModelReady,
-  fluidModelSize,
-  fluidPythonProblem,
-  isFluidSpeechModel,
-  loadFluidSpeechModel,
-  resolveFluidPython,
-  type FluidSpeechModel,
-} from "./FluidSpeech.ts";
+  cohereModelDirectory,
+  cohereModelReady,
+  cohereModelSize,
+  coherePythonProblem,
+  isCohereSpeechModel,
+  loadCohereSpeechModel,
+  resolveCoherePython,
+  type CohereSpeechModel,
+} from "./CohereSpeech.ts";
 import {
   DEFAULT_SPEECH_MODEL_ID,
   effectiveSpeechLanguage,
@@ -127,7 +127,7 @@ const isSpeechError = Schema.is(
   ]),
 );
 
-type LoadedModel = Awaited<ReturnType<typeof loadNativeSpeechModel>> | FluidSpeechModel;
+type LoadedModel = Awaited<ReturnType<typeof loadNativeSpeechModel>> | CohereSpeechModel;
 type SpeechModels = { readonly models: ReadonlyArray<EnvironmentSpeechModel> };
 
 export type SpeechStream = {
@@ -190,10 +190,10 @@ const make = Effect.gen(function* () {
   const unsupportedReason = isSpeechPlatformSupported(platform, architecture, libc)
     ? null
     : `voice transcription is not available on ${platform}-${architecture}`;
-  const fluidDirectory = fluidModelDirectory(home);
-  const fluidPython = resolveFluidPython(home);
-  const fluidUnavailableReason = () =>
-    `Cohere Transcribe 2 Nano is not installed at ${fluidDirectory}. Put cohere-transcribe-2.0-nano_int8.litertlm there to use it.`;
+  const cohereDirectory = cohereModelDirectory(home);
+  const coherePython = resolveCoherePython(home);
+  const cohereUnavailableReason = () =>
+    `Cohere Transcribe 2 Nano is not installed at ${cohereDirectory}. Put cohere-transcribe-2.0-nano_int8.litertlm there to use it.`;
 
   let model: LoadedModel | undefined;
   let loadedModelId: string | undefined;
@@ -318,10 +318,10 @@ const make = Effect.gen(function* () {
   const downloadFiber = Effect.fn("SpeechService.downloadFiber")(function* (modelId: string) {
     const definition = getSpeechModel(modelId);
     if (!definition) return yield* new SpeechModelNotFoundError({ modelId });
-    if (isFluidSpeechModel(definition))
+    if (isCohereSpeechModel(definition))
       return yield* new SpeechOperationError({
         operation: "model download",
-        cause: new Error(fluidUnavailableReason()),
+        cause: new Error(cohereUnavailableReason()),
       });
     if (closing || (downloading ? downloading.modelId !== modelId : activeOperation))
       return yield* new SpeechBusyError({ operation: "model download" });
@@ -368,14 +368,14 @@ const make = Effect.gen(function* () {
   });
 
   const installedModelPath = (definition: SpeechModel) =>
-    isFluidSpeechModel(definition)
+    isCohereSpeechModel(definition)
       ? Effect.suspend(() =>
-          fluidModelReady(fluidDirectory)
-            ? Effect.succeed(fluidDirectory)
+          cohereModelReady(cohereDirectory)
+            ? Effect.succeed(cohereDirectory)
             : Effect.fail(
                 new SpeechOperationError({
                   operation: "model preparation",
-                  cause: new Error(fluidUnavailableReason()),
+                  cause: new Error(cohereUnavailableReason()),
                 }),
               ),
         )
@@ -392,7 +392,7 @@ const make = Effect.gen(function* () {
     signal = lifetime.signal,
     requestedAcceleration = "auto",
   ) => {
-    const fluid = isFluidSpeechModel(definition);
+    const cohere = isCohereSpeechModel(definition);
     const acceleration =
       requestedAcceleration === "auto" && autoCpuModel === definition.id
         ? "cpu"
@@ -400,7 +400,7 @@ const make = Effect.gen(function* () {
     if (
       model &&
       loadedModelId === definition.id &&
-      (fluid || loadedAcceleration === acceleration)
+      (cohere || loadedAcceleration === acceleration)
     ) {
       scheduleUnload();
       return model;
@@ -408,8 +408,8 @@ const make = Effect.gen(function* () {
     if (loading) return loading;
     await disposeModel();
     signal.throwIfAborted();
-    const created: Promise<LoadedModel> = fluid
-      ? loadFluidSpeechModel({ modelDirectory: fluidDirectory, python: fluidPython })
+    const created: Promise<LoadedModel> = cohere
+      ? loadCohereSpeechModel({ modelDirectory: cohereDirectory, python: coherePython })
       : loadNativeSpeechModel(modelPath, signal, undefined, acceleration);
     const pending = created.then(async (loaded) => {
       if (closing || signal.aborted) {
@@ -419,7 +419,7 @@ const make = Effect.gen(function* () {
       }
       model = loaded;
       loadedModelId = definition.id;
-      loadedAcceleration = fluid ? "cpu" : acceleration;
+      loadedAcceleration = cohere ? "cpu" : acceleration;
       scheduleUnload();
       return loaded;
     });
@@ -495,17 +495,17 @@ const make = Effect.gen(function* () {
   ): Effect.fn.Return<EnvironmentSpeechStatus> {
     if (unsupportedReason) return { supported: false, reason: unsupportedReason };
     const definition = selectedModel(settings);
-    const fluid = isFluidSpeechModel(definition);
-    if (fluid) {
-      if (!fluidModelReady(fluidDirectory))
-        return { supported: false, reason: fluidUnavailableReason() };
-      const pythonProblem = fluidPythonProblem(home);
+    const cohere = isCohereSpeechModel(definition);
+    if (cohere) {
+      if (!cohereModelReady(cohereDirectory))
+        return { supported: false, reason: cohereUnavailableReason() };
+      const pythonProblem = coherePythonProblem(home);
       if (pythonProblem) return { supported: false, reason: pythonProblem };
     }
-    const ready = fluid ? true : yield* store.isReady(definition);
-    const gpuDevices = fluid ? [] : yield* discoverGpuDevices.pipe(Effect.orElseSucceed(() => []));
+    const ready = cohere ? true : yield* store.isReady(definition);
+    const gpuDevices = cohere ? [] : yield* discoverGpuDevices.pipe(Effect.orElseSucceed(() => []));
     const autoUsesCpu =
-      fluid ||
+      cohere ||
       gpuDevices.length === 0 ||
       autoCpuModel === definition.id ||
       (loadedModelId === definition.id &&
@@ -516,16 +516,16 @@ const make = Effect.gen(function* () {
       state: activeTranscriptions > 0 ? "transcribing" : ready ? "ready" : "missing-model",
       modelId: definition.id,
       model: definition.name,
-      size: fluid ? fluidModelSize(fluidDirectory) : definition.size,
+      size: cohere ? cohereModelSize(cohereDirectory) : definition.size,
       supportsStreaming: definition.supportsStreaming,
       supportsBufferedStreaming: true,
-      supportsModelLinking: !fluid,
+      supportsModelLinking: !cohere,
       supportsTranslation: definition.supportsTranslation,
       languages: definition.languages,
       supportsLanguageDetection: definition.supportsLanguageDetection,
       acceleration: settings.speechAcceleration,
       benchmarkTier:
-        fluid ||
+        cohere ||
         settings.speechAcceleration === "cpu" ||
         (settings.speechAcceleration === "auto" && autoUsesCpu)
           ? "cpu"
@@ -544,13 +544,13 @@ const make = Effect.gen(function* () {
     const models = yield* Effect.forEach(
       SPEECH_MODELS,
       (definition) => {
-        if (isFluidSpeechModel(definition)) {
-          const ready = fluidModelReady(fluidDirectory);
+        if (isCohereSpeechModel(definition)) {
+          const ready = cohereModelReady(cohereDirectory);
           return Effect.sync((): EnvironmentSpeechModel => ({
             id: definition.id,
             name: definition.name,
             description: definition.description,
-            size: fluidModelSize(fluidDirectory),
+            size: cohereModelSize(cohereDirectory),
             languages: definition.languages,
             accuracy: definition.accuracy,
             speed: definition.speed,
@@ -692,7 +692,7 @@ const make = Effect.gen(function* () {
                 ),
               catch: (cause) => speechError("model preparation", cause),
             });
-            const vadPath = isFluidSpeechModel(definition)
+            const vadPath = isCohereSpeechModel(definition)
               ? undefined
               : yield* silenceModelPath(loaded, options, false);
             const dictionary = normalizeSpeechCustomWords(options.speechCustomWords);
@@ -836,7 +836,7 @@ const make = Effect.gen(function* () {
       loadModel(modelPath, definition, signal, settings.speechAcceleration),
     );
     loaded = streamModel;
-    const vadPath = isFluidSpeechModel(definition)
+    const vadPath = isCohereSpeechModel(definition)
       ? undefined
       : yield* silenceModelPath(streamModel, options, streamModel.supportsStreaming);
     let translateToEnglish = false;
@@ -996,8 +996,8 @@ const make = Effect.gen(function* () {
           const definition = getSpeechModel(modelId);
           const ready =
             definition &&
-            (isFluidSpeechModel(definition)
-              ? fluidModelReady(fluidDirectory)
+            (isCohereSpeechModel(definition)
+              ? cohereModelReady(cohereDirectory)
               : yield* store.isReady(definition));
           if (!definition || !ready) return yield* new SpeechModelNotFoundError({ modelId });
           yield* attempt("model selection", () => disposeModel());
@@ -1020,11 +1020,11 @@ const make = Effect.gen(function* () {
           const settings = yield* readSettings("model removal");
           const definition = getSpeechModel(modelId);
           if (!definition) return yield* new SpeechModelNotFoundError({ modelId });
-          if (isFluidSpeechModel(definition))
+          if (isCohereSpeechModel(definition))
             return yield* new SpeechOperationError({
               operation: "model removal",
               cause: new Error(
-                `Cohere Transcribe 2 Nano is shared with this machine's voice setup at ${fluidDirectory} and is not removed by T3 Code.`,
+                `Cohere Transcribe 2 Nano is shared with this machine's voice setup at ${cohereDirectory} and is not removed by T3 Code.`,
               ),
             });
           yield* attempt("model removal", async () => {
@@ -1038,8 +1038,8 @@ const make = Effect.gen(function* () {
           const candidates = yield* Effect.forEach(
             SPEECH_MODELS.filter((candidate) => candidate.id !== modelId),
             (candidate) =>
-              (isFluidSpeechModel(candidate)
-                ? Effect.succeed(fluidModelReady(fluidDirectory))
+              (isCohereSpeechModel(candidate)
+                ? Effect.succeed(cohereModelReady(cohereDirectory))
                 : store.isReady(candidate)
               ).pipe(Effect.map((ready) => ({ candidate, ready }))),
             { concurrency: "unbounded" },
@@ -1061,8 +1061,8 @@ const make = Effect.gen(function* () {
       const first = linked[0]?.id;
       if (first === undefined) return yield* new SpeechModelNotFoundError({ modelId: source });
       const selected = selectedModel(settings);
-      const selectedReady = isFluidSpeechModel(selected)
-        ? fluidModelReady(fluidDirectory)
+      const selectedReady = isCohereSpeechModel(selected)
+        ? cohereModelReady(cohereDirectory)
         : yield* store.isReady(selected);
       if (!selectedReady) yield* writeSettings("model linking", { speechModelId: first });
       return yield* modelsEffect;
