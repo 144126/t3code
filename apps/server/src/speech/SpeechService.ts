@@ -193,7 +193,7 @@ const make = Effect.gen(function* () {
   const fluidDirectory = fluidModelDirectory(home);
   const fluidPython = resolveFluidPython(home);
   const fluidUnavailableReason = () =>
-    `Fluid Speech Pro is not installed at ${fluidDirectory}. Put its ONNX files there to use it.`;
+    `Cohere Transcribe 2 Nano is not installed at ${fluidDirectory}. Put cohere-transcribe-2.0-nano_int8.litertlm there to use it.`;
 
   let model: LoadedModel | undefined;
   let loadedModelId: string | undefined;
@@ -503,9 +503,7 @@ const make = Effect.gen(function* () {
       if (pythonProblem) return { supported: false, reason: pythonProblem };
     }
     const ready = fluid ? true : yield* store.isReady(definition);
-    const gpuDevices = fluid
-      ? []
-      : yield* discoverGpuDevices.pipe(Effect.orElseSucceed(() => []));
+    const gpuDevices = fluid ? [] : yield* discoverGpuDevices.pipe(Effect.orElseSucceed(() => []));
     const autoUsesCpu =
       fluid ||
       gpuDevices.length === 0 ||
@@ -548,23 +546,21 @@ const make = Effect.gen(function* () {
       (definition) => {
         if (isFluidSpeechModel(definition)) {
           const ready = fluidModelReady(fluidDirectory);
-          return Effect.sync(
-            (): EnvironmentSpeechModel => ({
-              id: definition.id,
-              name: definition.name,
-              description: definition.description,
-              size: fluidModelSize(fluidDirectory),
-              languages: definition.languages,
-              accuracy: definition.accuracy,
-              speed: definition.speed,
-              recommended: definition.recommended,
-              supportsStreaming: definition.supportsStreaming,
-              supportsLanguageDetection: definition.supportsLanguageDetection,
-              supportsTranslation: definition.supportsTranslation,
-              active: ready && selected.id === definition.id,
-              state: ready ? "installed" : "downloadable",
-            }),
-          );
+          return Effect.sync((): EnvironmentSpeechModel => ({
+            id: definition.id,
+            name: definition.name,
+            description: definition.description,
+            size: fluidModelSize(fluidDirectory),
+            languages: definition.languages,
+            accuracy: definition.accuracy,
+            speed: definition.speed,
+            recommended: definition.recommended,
+            supportsStreaming: definition.supportsStreaming,
+            supportsLanguageDetection: definition.supportsLanguageDetection,
+            supportsTranslation: definition.supportsTranslation,
+            active: ready && selected.id === definition.id,
+            state: ready ? "installed" : "downloadable",
+          }));
         }
         return Effect.all([store.isReady(definition), store.linkedFrom(definition)]).pipe(
           Effect.map(([ready, linkedFrom]): EnvironmentSpeechModel => {
@@ -1028,7 +1024,7 @@ const make = Effect.gen(function* () {
             return yield* new SpeechOperationError({
               operation: "model removal",
               cause: new Error(
-                `Fluid Speech Pro is shared with this machine's voice setup at ${fluidDirectory} and is not removed by T3 Code.`,
+                `Cohere Transcribe 2 Nano is shared with this machine's voice setup at ${fluidDirectory} and is not removed by T3 Code.`,
               ),
             });
           yield* attempt("model removal", async () => {

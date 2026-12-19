@@ -20,12 +20,12 @@ export type SpeechModel = {
   readonly supportsTranslation: boolean;
 };
 
-// Local ONNX model run by FluidSpeech; its files live outside T3 Code's download store.
+// Local LiteRT-LM model run by FluidSpeech; its files live outside T3 Code's download store.
 export const FLUID_SPEECH_MODEL: SpeechModel = {
   id: FLUID_SPEECH_MODEL_ID,
   revision: "local",
-  name: "Fluid Speech Pro",
-  description: "Local Fluid ONNX speech model, tuned for this machine",
+  name: "Cohere Transcribe 2 Nano",
+  description: "Local Cohere Transcribe 2 Nano LiteRT-LM speech model",
   filename: FLUID_SPEECH_MODEL_ID,
   size: 0,
   sha256: "",

@@ -7,7 +7,8 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import { createSpeechAudio } from "./audio.ts";
 
-export const FLUID_SPEECH_MODEL_ID = "fluid-speech-pro";
+export const FLUID_SPEECH_MODEL_ID = "cohere-transcribe-2.0-nano";
+const COHERE_MODEL_FILE = "cohere-transcribe-2.0-nano_int8.litertlm";
 const MAX_AUDIO_MS = 5 * 60 * 1000;
 const FRAME_SAMPLES = 512;
 
@@ -17,12 +18,13 @@ export function isFluidSpeechModel(model: { readonly id: string }): boolean {
 
 export function fluidModelDirectory(home: string): string {
   return (
-    process.env.T3_FLUID_MODEL_DIR?.trim() || NodePath.join(home, "models", "fluid-speech-pro")
+    process.env.T3_COHERE_MODEL_DIR?.trim() ||
+    NodePath.join(home, "models", "litert-community", "cohere-transcribe-2.0-nano")
   );
 }
 
 export function resolveFluidPython(home: string): string {
-  const configured = process.env.T3_FLUID_PYTHON?.trim();
+  const configured = process.env.T3_COHERE_PYTHON?.trim();
   if (configured) return configured;
   const voice = [
     NodePath.join(home, ".venvs", "voice", "bin", "python"),
@@ -31,11 +33,15 @@ export function resolveFluidPython(home: string): string {
   return voice ?? (HostProcess.Platform.defaultValue() === "win32" ? "python" : "python3");
 }
 
+function cohereModelPath(directory: string): string {
+  return NodePath.join(directory, COHERE_MODEL_FILE);
+}
+
 export function fluidModelReady(directory: string): boolean {
   try {
     return (
-      NodeFS.existsSync(NodePath.join(directory, "config.json")) &&
-      NodeFS.readdirSync(directory).some((name) => name.endsWith(".onnx"))
+      NodeFS.existsSync(cohereModelPath(directory)) ||
+      NodeFS.readdirSync(directory).some((name) => name.endsWith(".litertlm"))
     );
   } catch {
     return false;
@@ -65,26 +71,30 @@ export function fluidModelSize(directory: string): number {
 }
 
 let pythonProbe: { python: string; problem: string | null } | undefined;
-/** Checks once per Python whether the Fluid runtime can actually import its packages. */
+/** Checks once per Python whether the Cohere runtime can actually import its packages. */
 export function fluidPythonProblem(home: string): string | null {
   const python = resolveFluidPython(home);
   if (pythonProbe?.python === python) return pythonProbe.problem;
-  const result = NodeChildProcess.spawnSync(python, ["-c", "import onnx_asr, numpy"], {
-    timeout: 20_000,
-    encoding: "utf8",
-  });
+  const result = NodeChildProcess.spawnSync(
+    python,
+    ["-c", "import numpy; from mediapipe.tasks.python.audio import audio_transcriber"],
+    {
+      timeout: 20_000,
+      encoding: "utf8",
+    },
+  );
   const stderr =
     typeof result.stderr === "string" ? result.stderr : (result.stderr?.toString() ?? "");
   const detail = (stderr || result.error?.message || "").trim().split("\n").at(-1);
   const problem =
     result.status === 0
       ? null
-      : `Fluid Speech needs Python with onnx-asr and numpy (${python}${detail ? `: ${detail}` : ""}). Install them or set T3_FLUID_PYTHON.`;
+      : `Cohere Transcribe 2 Nano needs Python with mediapipe and numpy (${python}${detail ? `: ${detail}` : ""}). Install them or set T3_COHERE_PYTHON.`;
   pythonProbe = { python, problem };
   return problem;
 }
 
-// Long-lived worker: the 800 MB ONNX model loads once and stays warm across recordings.
+// Long-lived worker: the 451 MB LiteRT-LM model loads once and stays warm across recordings.
 const PYTHON_WORKER = String.raw`
 import base64, json, os, sys
 try:
@@ -92,8 +102,18 @@ try:
 except Exception as error:
     np, NUMPY_ERROR = None, error
 
-D = os.environ["T3_FLUID_MODEL_DIR"]
-_model = None
+D = os.environ["T3_COHERE_MODEL_DIR"]
+_transcriber = None
+
+def model_file():
+    preferred = os.path.join(D, "cohere-transcribe-2.0-nano_int8.litertlm")
+    if os.path.isfile(preferred):
+        return preferred
+    if os.path.isdir(D):
+        for name in sorted(os.listdir(D)):
+            if name.endswith(".litertlm"):
+                return os.path.join(D, name)
+    return preferred
 
 def pieces(x):
     at, F = 0, 320
@@ -106,24 +126,31 @@ def pieces(x):
     yield x[at:]
 
 def model():
-    global _model
-    if _model is None:
+    global _transcriber
+    if _transcriber is None:
         if np is None:
-            raise RuntimeError(f"Fluid Speech needs numpy for {sys.executable}: {NUMPY_ERROR}")
+            raise RuntimeError(f"Cohere Transcribe 2 Nano needs numpy for {sys.executable}: {NUMPY_ERROR}")
         try:
-            import onnx_asr, onnxruntime as ort
+            from mediapipe.tasks.python.audio import audio_transcriber
+            from mediapipe.tasks.python.core import base_options
         except Exception as error:
-            raise RuntimeError(f"onnx-asr is not installed for {sys.executable}: {error}. Install onnx-asr and numpy, or set T3_FLUID_PYTHON.") from error
-        if not os.path.isfile(os.path.join(D, "config.json")):
-            raise RuntimeError(f"Fluid Speech Pro is not installed at {D}.")
-        so = ort.SessionOptions()
-        so.intra_op_num_threads = 4
-        _model = onnx_asr.load_model("nemo-parakeet-tdt-0.6b-v3", D, quantization="int8", sess_options=so)
-    return _model
+            raise RuntimeError(f"mediapipe is not installed for {sys.executable}: {error}. Install mediapipe==1.2.0 and numpy, or set T3_COHERE_PYTHON.") from error
+        path = model_file()
+        if not os.path.isfile(path):
+            raise RuntimeError(f"Cohere Transcribe 2 Nano is not installed at {path}.")
+        opts = audio_transcriber.AudioTranscriberOptions(
+            base_options=base_options.BaseOptions(
+                model_asset_path=path,
+                delegate=base_options.BaseOptions.Delegate.CPU,
+            ),
+            sample_rate_hz=16000,
+        )
+        _transcriber = audio_transcriber.AudioTranscriber.create_from_options(opts)
+    return _transcriber
 
 def transcribe(pcm):
-    m = model()
-    one = lambda p: m.recognize(p.astype(np.float32) / 32768, sample_rate=16000).strip()
+    t = model()
+    one = lambda p: t.transcribe(np.ascontiguousarray(p.astype(np.float32) / 32768.0), end_of_stream=True).text.strip()
     return " ".join(w for w in (one(p) for p in pieces(pcm) if len(p) >= 1600) if w)
 
 def reply(payload):
@@ -159,7 +186,7 @@ class FluidWorker {
   constructor(python: string, modelDirectory: string) {
     this.child = NodeChildProcess.spawn(python, ["-u", "-c", PYTHON_WORKER], {
       stdio: ["pipe", "pipe", "pipe"],
-      env: { ...process.env, T3_FLUID_MODEL_DIR: modelDirectory, PYTHONUNBUFFERED: "1" },
+      env: { ...process.env, T3_COHERE_MODEL_DIR: modelDirectory, PYTHONUNBUFFERED: "1" },
     });
     this.child.stdin.on("error", (error) => this.fail(error));
     this.child.stdout.setEncoding("utf8");
@@ -173,7 +200,7 @@ class FluidWorker {
     this.child.on("exit", (code, signal) =>
       this.fail(
         new Error(
-          `Fluid speech process exited (${signal ?? code}).${this.stderr.trim() ? ` ${this.stderr.trim().split("\n").at(-1)}` : ""}`,
+          `Cohere speech process exited (${signal ?? code}).${this.stderr.trim() ? ` ${this.stderr.trim().split("\n").at(-1)}` : ""}`,
         ),
       ),
     );
@@ -232,12 +259,12 @@ class FluidWorker {
 
   private async text(message: object): Promise<string> {
     const reply = await this.request(message);
-    if (!reply.ok) throw new Error(reply.error ?? "Fluid speech failed.");
+    if (!reply.ok) throw new Error(reply.error ?? "Cohere speech failed.");
     return reply.text ?? "";
   }
 
   dispose(): void {
-    this.fail(new Error("Fluid speech process stopped."));
+    this.fail(new Error("Cohere speech process stopped."));
     this.child.kill("SIGKILL");
   }
 }
@@ -269,7 +296,7 @@ export async function loadFluidSpeechModel(input: {
   readonly python: string;
 }): Promise<FluidSpeechModel> {
   if (!fluidModelReady(input.modelDirectory))
-    throw new Error(`Fluid Speech Pro is not installed at ${input.modelDirectory}.`);
+    throw new Error(`Cohere Transcribe 2 Nano is not installed at ${input.modelDirectory}.`);
   const worker = new FluidWorker(input.python, input.modelDirectory);
   await worker.warm();
   let audio: ReturnType<typeof createSpeechAudio> | undefined;
@@ -319,7 +346,7 @@ export async function loadFluidSpeechModel(input: {
     supportsVocabulary: false,
     begin: async () => open(),
     feed: async (pcm) => {
-      if (!audio) throw new Error("Fluid speech stream is not ready.");
+      if (!audio) throw new Error("Cohere speech stream is not ready.");
       audio.append(pcm);
       score(false);
       return { revision: ++revision, text: await decode(false) };

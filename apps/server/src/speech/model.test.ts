@@ -6,7 +6,7 @@ import { DEFAULT_SPEECH_MODEL_ID, getSpeechModel, SPEECH_MODELS } from "./model.
 it("offers the full eligible catalog through one canonical registry", () => {
   const ids = new Set(SPEECH_MODELS.map((model) => model.id));
   expect(ids).toEqual(
-    new Set([...catalog.models.map((model) => model.id), "fluid-speech-pro"]),
+    new Set([...catalog.models.map((model) => model.id), "cohere-transcribe-2.0-nano"]),
   );
   expect(ids.size).toBe(SPEECH_MODELS.length);
   expect(new Set(SPEECH_MODELS.map((model) => model.filename)).size).toBe(SPEECH_MODELS.length);

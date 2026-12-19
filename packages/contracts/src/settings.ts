@@ -1495,7 +1495,7 @@ export const ServerSettings = Schema.Struct({
     ),
   ),
   speechModelId: Schema.String.pipe(
-    Schema.withDecodingDefault(Effect.succeed("fluid-speech-pro")),
+    Schema.withDecodingDefault(Effect.succeed("cohere-transcribe-2.0-nano")),
   ),
   speechAcceleration: SpeechAcceleration.pipe(Schema.withDecodingDefault(Effect.succeed("auto"))),
   speechModelUnloadTimeout: SpeechModelUnloadTimeout.pipe(
