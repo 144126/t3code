@@ -24,8 +24,78 @@ export const PHONON_VOICES = [
   "Freya",
 ] as const;
 
+export const PHONON_CATALOG_VOICES = [
+  "Juniper",
+  "Zoey",
+  "Everly",
+  "Harper",
+  "Hadley",
+  "Delia",
+  "Easton",
+  "Micah",
+  "Trevor",
+  "Russell",
+  "Preston",
+  "Miles",
+  "Maeve",
+  "Freya",
+  "Pippa",
+  "Elodie-Rose",
+  "Imogen",
+  "Lottie",
+  "Alfie",
+  "Hugh",
+  "Edwin",
+  "Spencer",
+  "Toby",
+  "Teddy",
+] as const;
+
+export interface PhononModelSpec {
+  readonly id: string;
+  readonly hfModel: string;
+  readonly name: string;
+  readonly description: string;
+  readonly defaultVoice: string;
+  readonly voices: ReadonlyArray<string>;
+  readonly recommended?: boolean;
+}
+
+export const PHONON_MODELS: ReadonlyArray<PhononModelSpec> = [
+  {
+    id: "phonon-4.5m-en-9voices",
+    hfModel: "hf://gradium/phonon-4.5m-en-9voices",
+    name: "Phonon 4.5M",
+    description: "Smallest, lowest-memory local English speech (11.5 MB q8, 9 built-in voices).",
+    defaultVoice: "Tilly",
+    voices: PHONON_VOICES,
+    recommended: true,
+  },
+  {
+    id: "phonon-6.8m-en",
+    hfModel: "hf://gradium/phonon-6.8m-en",
+    name: "Phonon 6.8M",
+    description: "Compact local English speech (14.6 MB q8, full voice catalog).",
+    defaultVoice: "Juniper",
+    voices: PHONON_CATALOG_VOICES,
+  },
+  {
+    id: "phonon-13.3m-en",
+    hfModel: "hf://gradium/phonon-13.3m-en",
+    name: "Phonon 13.3M",
+    description: "Compact local English speech with stronger text normalization (22.1 MB q8).",
+    defaultVoice: "Juniper",
+    voices: PHONON_CATALOG_VOICES,
+  },
+];
+
+export function resolvePhononModel(modelId: string): PhononModelSpec | undefined {
+  if (modelId === "phonon-31m-en") return PHONON_MODELS[0];
+  return PHONON_MODELS.find((model) => model.id === modelId);
+}
+
 export function isPhononSpeechModel(modelId: string): boolean {
-  return modelId === PHONON_SPEECH_MODEL_ID;
+  return resolvePhononModel(modelId) !== undefined;
 }
 
 export function resolvePhononPython(home: string): string {
@@ -53,7 +123,7 @@ export function phononPythonProblem(home: string): string | null {
   const problem =
     result.status === 0
       ? null
-      : `Phonon 4.5M needs Python with ptts and numpy (${python}${detail ? `: ${detail}` : ""}). Install them or set T3_PHONON_PYTHON.`;
+      : `Phonon needs Python with ptts and numpy (${python}${detail ? `: ${detail}` : ""}). Install them or set T3_PHONON_PYTHON.`;
   pythonProbe = { python, problem };
   return problem;
 }
@@ -229,6 +299,7 @@ type WorkerMessage =
 
 export async function loadPhononSpeechModel(options: {
   readonly home: string;
+  readonly model?: PhononModelSpec;
   readonly threads?: number;
   readonly signal?: AbortSignal;
 }): Promise<PhononSpeechModel> {
@@ -239,6 +310,7 @@ export async function loadPhononSpeechModel(options: {
     stdio: ["pipe", "pipe", "pipe"],
     env: {
       ...process.env,
+      T3_PHONON_MODEL: options.model?.hfModel ?? PHONON_MODELS[0]!.hfModel,
       T3_PHONON_THREADS: String(options.threads ?? 4),
     },
   });
