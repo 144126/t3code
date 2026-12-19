@@ -10,33 +10,18 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import { ENCODE_SLICE_SAMPLES, mp3Kbps, pcm16Mono, peakLimiter } from "./synthesisAudio.ts";
 
-export const PHONON_SPEECH_MODEL_ID = "phonon-31m-en";
-export const PHONON_DEFAULT_VOICE = "Juniper";
+export const PHONON_SPEECH_MODEL_ID = "phonon-4.5m-en-9voices";
+export const PHONON_DEFAULT_VOICE = "Tilly";
 export const PHONON_VOICES = [
-  "Juniper",
-  "Zoey",
-  "Everly",
-  "Harper",
-  "Hadley",
-  "Delia",
-  "Easton",
-  "Micah",
-  "Trevor",
+  "Tilly",
+  "Reuben",
+  "Sterling",
   "Russell",
-  "Preston",
-  "Miles",
-  "Maeve",
-  "Freya",
-  "Pippa",
-  "Elodie-Rose",
-  "Imogen",
-  "Lottie",
-  "Alfie",
-  "Hugh",
-  "Edwin",
-  "Spencer",
   "Toby",
-  "Teddy",
+  "Harper",
+  "Marlowe",
+  "Brooklyn",
+  "Freya",
 ] as const;
 
 export function isPhononSpeechModel(modelId: string): boolean {
@@ -68,7 +53,7 @@ export function phononPythonProblem(home: string): string | null {
   const problem =
     result.status === 0
       ? null
-      : `Phonon 31M needs Python with ptts and numpy (${python}${detail ? `: ${detail}` : ""}). Install them or set T3_PHONON_PYTHON.`;
+      : `Phonon 4.5M needs Python with ptts and numpy (${python}${detail ? `: ${detail}` : ""}). Install them or set T3_PHONON_PYTHON.`;
   pythonProbe = { python, problem };
   return problem;
 }
@@ -101,7 +86,7 @@ const loadLamejs = () =>
     >;
   })());
 
-// Long-lived worker: keeps the Phonon 31M model warm in memory across clicks.
+// Long-lived worker: keeps the Phonon 4.5M model warm in memory across clicks.
 const PYTHON_WORKER = String.raw`
 import base64, json, os, queue, sys, threading
 
@@ -119,7 +104,7 @@ except Exception as error:
     send({"type": "ready", "ok": False, "error": f"Phonon needs ptts and numpy for {sys.executable}: {error}"})
     sys.exit(1)
 
-MODEL = os.environ.get("T3_PHONON_MODEL", "hf://gradium/phonon-31m-en")
+MODEL = os.environ.get("T3_PHONON_MODEL", "hf://gradium/phonon-4.5m-en-9voices")
 QUANT = os.environ.get("T3_PHONON_QUANT", "q8")
 THREADS = int(os.environ.get("T3_PHONON_THREADS", "4"))
 
@@ -128,7 +113,7 @@ try:
     tts = ptts.TTS(MODEL, lang="en", quant=QUANT)
     sample_rate = int(getattr(tts, "sample_rate", 24000) or 24000)
 except Exception as error:
-    send({"type": "ready", "ok": False, "error": f"Failed to load Phonon 31M: {error}"})
+    send({"type": "ready", "ok": False, "error": f"Failed to load Phonon 4.5M: {error}"})
     sys.exit(1)
 
 send({"type": "ready", "ok": True, "sample_rate": sample_rate})
@@ -168,7 +153,7 @@ while True:
     if msg is None:
         break
     req_id = msg.get("id")
-    voice = msg.get("voice") or "Juniper"
+    voice = msg.get("voice") or "Tilly"
     lines = msg.get("lines") or []
     try:
         for line in lines:

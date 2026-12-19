@@ -1459,8 +1459,8 @@ const make = Effect.gen(function* () {
     const phononReady = phononModelReady(NodeOS.homedir());
     const phononModel = {
       id: PHONON_SPEECH_MODEL_ID,
-      name: "Phonon 31M",
-      description: "Fast local English speech via Gradium Phonon 31M.",
+      name: "Phonon 4.5M",
+      description: "Ultra-light local English speech via Gradium Phonon 4.5M (9 built-in voices).",
       voices: [...PHONON_VOICES],
       languages: ["en"],
       recommended: true,
