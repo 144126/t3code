@@ -1137,6 +1137,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     keys: ReadonlySet<string>;
   } | null>(null);
   const snoozingThreadKeysRef = useRef(new Set<string>());
+  const deletingThreadKeysRef = useRef(new Set<string>());
   const removeFromSelection = useThreadSelectionStore((s) => s.removeFromSelection);
   const openAddProjectCommandPalette = useStableCallback(() => {
     if (isMobile) setOpenMobile(false);
@@ -1862,6 +1863,29 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       }
     })();
   };
+  const attemptDelete = useStableCallback((threadRef: ScopedThreadRef) => {
+    void (async () => {
+      const threadKey = scopedThreadKey(threadRef);
+      if (deletingThreadKeysRef.current.has(threadKey)) return;
+      deletingThreadKeysRef.current.add(threadKey);
+      const result = await deleteThread(threadRef, { skipWorktreeCleanupPrompt: true });
+      deletingThreadKeysRef.current.delete(threadKey);
+      if (result._tag === "Failure") {
+        if (!isAtomCommandInterrupted(result) && readThreadShell(threadRef) !== null) {
+          const error = squashAtomCommandFailure(result);
+          toastManager.add(
+            stackedThreadToast({
+              type: "error",
+              title: gt`Failed to delete thread`,
+              description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
+            }),
+          );
+        }
+        return;
+      }
+      removeFromSelection([threadKey]);
+    })();
+  });
   const restrictBelowPins: Modifier = (args) =>
     restrictBelowSidebarLabel(args, dragLabelOffsetRef.current);
   const dndModifiers = [
@@ -3827,6 +3851,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           onActionSweepStart={startActionSweep}
                           onUnsettle={attemptUnsettle}
                           onSnooze={attemptSnooze}
+                          onDelete={attemptDelete}
                           onUnsnooze={attemptUnsnooze}
                           onUnpin={attemptUnpin}
                           onAcknowledgeWoke={acknowledgeWoke}

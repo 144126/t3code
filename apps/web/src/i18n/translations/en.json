@@ -22921,5 +22921,8 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], "% used across ", ["accounts"], " accounts"],
   "39b83a62239554fc": "Reset usage limit bar direction to default",
   "1d28859f957f9a4b": "Used",
-  "4817dcff4ca87b3a": [["elapsed"], "% used by now"]
+  "4817dcff4ca87b3a": [["elapsed"], "% used by now"],
+  "db54c53b467c8bd7": "Delete thread",
+  "190f901b8540f02f": "Delete thread",
+  "509a9c76494bfdba": "Wake thread now"
 }

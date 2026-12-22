@@ -477,7 +477,11 @@ export function useThreadActions() {
 
   const deleteThread = async (
     target: ScopedThreadRef,
-    opts: { deletedThreadKeys?: ReadonlySet<string> } = {},
+    opts: {
+      deletedThreadKeys?: ReadonlySet<string>;
+      /** Keep any orphaned worktree without asking; used by the sidebar's one-click delete. */
+      skipWorktreeCleanupPrompt?: boolean;
+    } = {},
   ) => {
     const permissionFailure = threadOperationFailure(target);
     if (permissionFailure) return permissionFailure;
@@ -614,7 +618,12 @@ export function useThreadActions() {
     const automaticWorktreeCleanup = environmentSettings
       ? resolveWorktreeCleanup(environmentSettings, thread.projectId).worktreeOnDelete
       : false;
-    if (canDeleteWorktree && localApi && !automaticWorktreeCleanup) {
+    if (
+      canDeleteWorktree &&
+      localApi &&
+      !automaticWorktreeCleanup &&
+      !opts.skipWorktreeCleanupPrompt
+    ) {
       const confirmationResult = await settlePromise(() =>
         localApi.dialogs.confirm(
           [
