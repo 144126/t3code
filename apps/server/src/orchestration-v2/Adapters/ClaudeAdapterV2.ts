@@ -1633,6 +1633,16 @@ const claudeConfigDirOf = (
   homeDirectory: string,
 ) => path.resolve(environment.CLAUDE_CONFIG_DIR ?? path.join(homeDirectory, ".claude"));
 
+/** The `projects` folder of an auto-memory note, or undefined for any other file. */
+const claudeMemoryProjectsDir = (path: Path.Path, filePath: string) => {
+  const segments = path.resolve(filePath).split(path.sep);
+  const index = segments.findIndex(
+    (segment, at) =>
+      segment === "projects" && segments[at + 2] === "memory" && at + 3 < segments.length,
+  );
+  return index === -1 ? undefined : segments.slice(0, index + 1).join(path.sep);
+};
+
 // The SDK reads CLAUDE_CONFIG_DIR from process.env. Isolate custom homes in a
 // worker so concurrent providers keep the server's environment.
 const runClaudeWorker = Effect.fn("runClaudeWorker")(function* (input: {
@@ -14778,18 +14788,16 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               transcriptLines: (yield* fileSystem.readFileString(transcriptPath)).split("\n"),
               headUuid: yield* getNativeConversationHeadId(input.providerThread),
               cursorUuid: input.cursorUuid,
-              isMemoryPath: (filePath) => {
-                const relative = path.relative(projectsDir, path.resolve(filePath));
-                const [project, folder, ...rest] = relative.split(path.sep);
-                return (
-                  !path.isAbsolute(relative) &&
-                  project !== ".." &&
-                  folder === "memory" &&
-                  rest.length > 0
-                );
-              },
+              isMemoryPath: (filePath) => claudeMemoryProjectsDir(path, filePath) !== undefined,
             });
+            const canonical = (target: string) =>
+              fileSystem.realPath(target).pipe(Effect.orElseSucceed(() => target));
+            const ownProjectsDir = yield* canonical(projectsDir);
             for (const restore of restores) {
+              // Another account sharing this folder recorded the note under its own path.
+              const noteProjectsDir = claudeMemoryProjectsDir(path, restore.filePath);
+              if (noteProjectsDir === undefined) continue;
+              if ((yield* canonical(noteProjectsDir)) !== ownProjectsDir) continue;
               const current = yield* fileSystem
                 .readFileString(restore.filePath)
                 .pipe(Effect.orElseSucceed(() => undefined));

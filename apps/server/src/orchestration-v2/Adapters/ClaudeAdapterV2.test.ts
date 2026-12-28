@@ -8275,6 +8275,15 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       const note = path.join(memoryDir, "secret-word.md");
       const index = path.join(memoryDir, "MEMORY.md");
       yield* fileSystem.writeFileString(note, "pineapple");
+      // A second account linked to this folder records its notes under its own path.
+      const linkedConfigDir = path.join(configDir, "linked");
+      yield* fileSystem.makeDirectory(linkedConfigDir);
+      yield* fileSystem.symlink(
+        path.join(configDir, "projects"),
+        path.join(linkedConfigDir, "projects"),
+      );
+      const linkedNote = path.join(linkedConfigDir, "projects", "-repo", "memory", "linked.md");
+      yield* fileSystem.writeFileString(linkedNote, "mango");
       // Another session added to the index after the removed turn; that write must survive.
       yield* fileSystem.writeFileString(index, "- pineapple\n- from another session\n");
       const entry = (uuid: string, parentUuid: string, toolUseResult: unknown) =>
@@ -8293,6 +8302,12 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             type: "create",
             filePath: index,
             content: "- pineapple\n",
+            originalFile: null,
+          }),
+          entry("removed-3", "removed-2", {
+            type: "create",
+            filePath: linkedNote,
+            content: "mango",
             originalFile: null,
           }),
         ].join("\n"),
@@ -8317,6 +8332,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       });
 
       assert.isFalse(yield* fileSystem.exists(note));
+      assert.isFalse(yield* fileSystem.exists(linkedNote));
       assert.equal(
         yield* fileSystem.readFileString(index),
         "- pineapple\n- from another session\n",
