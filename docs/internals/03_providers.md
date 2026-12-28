@@ -10,7 +10,9 @@ clients read declared capabilities, never provider names.
   provider/session/thread scope, and never let child provider turn completions close a parent run.
 - **Route by provider instance, not driver kind.** Session state, catalogs, and credentials belong
   to a provider instance so two accounts on the same driver cannot share mutable state. Strip
-  ambient credentials the instance did not configure.
+  ambient credentials the instance did not configure. The one shared thing is native history:
+  instances with the same `continuationKey` resume and fork each other's sessions. Never key a
+  login on it, or signing out of one account signs out the others.
 - **Strict ACP compliance for non-first-party agents.** Generic
   [ACP Registry](../user/providers-acp.md) and local ACP commands follow the ACP specification
   strictly—never deviate from the spec or add agent-id checks, vendor extensions, or

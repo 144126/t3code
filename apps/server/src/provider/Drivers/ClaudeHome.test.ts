@@ -9,6 +9,7 @@ import * as Path from "effect/Path";
 import {
   makeClaudeCapabilitiesCacheKey,
   makeClaudeContinuationGroupKey,
+  makeClaudeCredentialKey,
   makeClaudeEnvironment,
   mergeClaudeProcessEnvironment,
   resolveClaudeHomePath,
@@ -47,6 +48,27 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
           explicit,
         );
       }),
+    );
+
+    it.effect("accounts that share a projects folder share history but not a login", () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fileSystem.realPath(yield* fileSystem.makeTempDirectoryScoped());
+        const [first, linked, separate] = ["first", "linked", "separate"].map((name) =>
+          path.join(root, name),
+        ) as [string, string, string];
+        yield* fileSystem.makeDirectory(path.join(first, "projects"), { recursive: true });
+        yield* fileSystem.makeDirectory(linked);
+        yield* fileSystem.symlink(path.join(first, "projects"), path.join(linked, "projects"));
+        yield* fileSystem.makeDirectory(path.join(separate, "projects"), { recursive: true });
+        const history = (homePath: string) => makeClaudeContinuationGroupKey({ homePath });
+        const login = (homePath: string) => makeClaudeCredentialKey({ homePath });
+
+        expect(yield* history(linked)).toBe(yield* history(first));
+        expect(yield* history(separate)).not.toBe(yield* history(first));
+        expect(yield* login(linked)).not.toBe(yield* login(first));
+      }).pipe(Effect.scoped),
     );
   });
 

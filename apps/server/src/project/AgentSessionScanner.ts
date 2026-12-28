@@ -2021,7 +2021,9 @@ export const make = Effect.gen(function* () {
           homePath = layout.sharedHomePath;
         }
 
-        const homeKey = `${source}\0${yield* directoryIdentity(homePath)}`;
+        // Claude accounts can share one `projects` folder; list its sessions once.
+        const historyPath = source === "claudeAgent" ? path.join(homePath, "projects") : homePath;
+        const homeKey = `${source}\0${yield* directoryIdentity(historyPath)}`;
         if (seenHomes.has(homeKey)) continue;
         seenHomes.add(homeKey);
         homes.push({ homePath, providerInstanceId: instanceId });

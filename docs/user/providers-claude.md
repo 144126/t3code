@@ -22,9 +22,24 @@ CLAUDE_CONFIG_DIR=~/.claude_personal claude auth login
 
 Add a second Claude instance in **Settings → Providers** (or **Add Claude account** on mobile) pointing **CLAUDE_CONFIG_DIR path** to `~/.claude_personal` (leave empty for the default directory). Always use `CLAUDE_CONFIG_DIR` rather than `HOME` so system keychain paths stay intact.
 
-- Existing threads can only switch between Claude instances sharing the same config directory.
+- Existing threads keep their full history when you switch between Claude instances that share one `projects` folder. See [Switch accounts mid-thread](#switch-accounts-mid-thread). Other switches use a [portable handoff](./portable-handoffs.md).
 - Put API keys and endpoint overrides in **Environment variables** (not **Launch arguments**).
 - Paths in `--settings` and `--append-system-prompt-file` expand `~` to the server's home directory; other relative paths resolve from the thread's workspace.
+
+### Switch accounts mid-thread
+
+Claude keeps conversations in the config directory's `projects` folder. Link it, before the second account's first thread, so both accounts open the same conversations. Logins stay separate:
+
+```bash
+mkdir -p ~/.claude/{projects,tasks,file-history}
+ln -s ~/.claude/{projects,tasks,file-history} ~/.claude_personal/
+```
+
+Restart T3 Code, then pick the other account in the thread's model picker. Messages, tool calls, and tool results carry over unchanged.
+
+- **Thinking**: Claude can usually read earlier thinking only from the account that wrote it. The other account continues without it, and it works again when you switch back.
+- **Usage**: The first reply after a switch re-reads the whole conversation, which uses more of the new account's limit.
+- **Permissions**: Outside **Full access**, Claude asks before it saves memory or reopens saved tool output through the link.
 
 ## Compact long conversations
 

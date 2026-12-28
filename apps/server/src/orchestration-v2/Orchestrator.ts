@@ -1874,6 +1874,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           maxRuntimeMode: managedPolicy.limits.maxRuntimeMode,
         };
 
+  /** Accounts of one provider can share native history, so either can fork the other's session. */
+  const sharesNativeHistory = Effect.fn("Orchestrator.sharesNativeHistory")(
+    function* (source: ProviderInstanceId | null, target: ProviderInstanceId) {
+      if (source === target) return true;
+      if (source === null || providerAdapters.getMetadata === undefined) return false;
+      const [from, to] = yield* Effect.all([
+        providerAdapters.getMetadata(source),
+        providerAdapters.getMetadata(target),
+      ]);
+      return from.driver === to.driver && from.continuationKey === to.continuationKey;
+    },
+    Effect.orElseSucceed(() => false),
+  );
+
   /** The driver when this provider runs `/goal` natively, else undefined. */
   const goalDriverFor = Effect.fn("Orchestrator.goalDriverFor")(function* (
     command: Pick<OrchestrationV2ServerCommand, "commandId" | "type">,
@@ -9797,8 +9811,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               threadId: command.threadId,
               providerInstanceId: modelSelection.instanceId,
               capabilities: forkCapabilities,
-              sameProvider:
-                pendingForkTransfer.sourceProviderInstanceId === modelSelection.instanceId,
+              sameProvider: yield* sharesNativeHistory(
+                pendingForkTransfer.sourceProviderInstanceId,
+                modelSelection.instanceId,
+              ),
               hasStrongNativeSource:
                 sourceProviderThread?.nativeThreadRef?.strength === "strong" &&
                 !sourceSessionLostForkHistory,

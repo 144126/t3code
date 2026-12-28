@@ -151,19 +151,35 @@ export const claudeLocalSettingsDirectory = Effect.fn("claudeLocalSettingsDirect
   }
 });
 
+const canonicalClaudePath = Effect.fnUntraced(function* (target: string) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  return yield* fileSystem.realPath(target).pipe(Effect.orElseSucceed(() => target));
+});
+
+/** Names the login. Two instances that reach one Claude home through a symlink share it. */
+export const makeClaudeCredentialKey = Effect.fn("makeClaudeCredentialKey")(function* (
+  config: Pick<ClaudeSettings, "homePath">,
+  environment?: NodeJS.ProcessEnv,
+): Effect.fn.Return<string, never, Path.Path | FileSystem.FileSystem> {
+  // Only the key uses the real path: the spawn keeps the literal path, which names the Keychain login.
+  return `claude:home:${yield* canonicalClaudePath(yield* resolveClaudeHomePath(config, environment))}`;
+});
+
+/**
+ * Names the conversation history. Claude Code finds a session by its file under `projects`, so
+ * accounts whose `projects` folders are one folder resume each other's sessions.
+ */
 export const makeClaudeContinuationGroupKey = Effect.fn("makeClaudeContinuationGroupKey")(
   function* (
     config: Pick<ClaudeSettings, "homePath">,
     environment?: NodeJS.ProcessEnv,
   ): Effect.fn.Return<string, never, Path.Path | FileSystem.FileSystem> {
-    const fileSystem = yield* FileSystem.FileSystem;
-    const resolvedHomePath = yield* resolveClaudeHomePath(config, environment);
-    // Two instances that reach one Claude home through a symlink share sessions, so they can resume.
-    // Only the key uses the real path: the spawn keeps the literal path, which names the Keychain login.
-    const canonicalHomePath = yield* fileSystem
-      .realPath(resolvedHomePath)
-      .pipe(Effect.orElseSucceed(() => resolvedHomePath));
-    return `claude:home:${canonicalHomePath}`;
+    const path = yield* Path.Path;
+    const homePath = yield* canonicalClaudePath(yield* resolveClaudeHomePath(config, environment));
+    const projects = yield* canonicalClaudePath(path.join(homePath, "projects"));
+    return path.basename(projects) === "projects"
+      ? `claude:home:${path.dirname(projects)}`
+      : `claude:projects:${projects}`;
   },
 );
 
