@@ -1690,3 +1690,455 @@ it.effect("the first fork of an ungrouped thread puts both in a new group", () =
     ),
   ),
 );
+
+it.effect.each(["failed", "interrupted", "cancelled"] as const)(
+  "native-forks a %s Claude run after switching to another provider",
+  (status) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const now = yield* DateTime.now;
+      const claudeInstanceId = ProviderInstanceId.make("claudeAgent");
+      const claudeSelection = { instanceId: claudeInstanceId, model: "claude-opus-5-6" };
+      const otherInstanceId = ProviderInstanceId.make("codex");
+      const otherSelection = { instanceId: otherInstanceId, model: "gpt-5.4" };
+      const sourceThreadId = ThreadId.make(`fork-unsuccessful-after-switch-source-${status}`);
+      const targetThreadId = ThreadId.make(`fork-unsuccessful-after-switch-target-${status}`);
+      const claudeProviderThreadId = ProviderThreadId.make(`pt-claude-${status}`);
+      const otherProviderThreadId = ProviderThreadId.make(`pt-other-${status}`);
+      const claudeRunId = RunId.make(`run-claude-${status}`);
+      const otherRunId = RunId.make(`run-other-${status}`);
+      const attemptId = RunAttemptId.make(`attempt-claude-${status}`);
+      const providerTurnId = ProviderTurnId.make(`turn-claude-${status}`);
+      const rootNodeId = NodeId.make(`node-claude-${status}`);
+
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make(`create-${status}`),
+        threadId: sourceThreadId,
+        projectId: ProjectId.make("fork-unsuccessful-project"),
+        title: "Switch after usage limit",
+        modelSelection: claudeSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make(`ev-pt-claude-${status}`),
+            type: "provider-thread.updated",
+            threadId: sourceThreadId,
+            occurredAt: now,
+            payload: {
+              id: claudeProviderThreadId,
+              driver: ProviderDriverKind.make("claudeAgent"),
+              providerInstanceId: claudeInstanceId,
+              providerSessionId: null,
+              appThreadId: sourceThreadId,
+              ownerNodeId: null,
+              nativeThreadRef: {
+                driver: ProviderDriverKind.make("claudeAgent"),
+                nativeId: "claude-native-session",
+                strength: "strong",
+              },
+              nativeConversationHeadRef: null,
+              status: "idle",
+              firstRunOrdinal: 1,
+              lastRunOrdinal: 1,
+              handoffIds: [],
+              forkedFrom: null,
+              createdAt: now,
+              updatedAt: now,
+            },
+          },
+          {
+            id: EventId.make(`ev-attempt-claude-${status}`),
+            type: "run-attempt.created",
+            threadId: sourceThreadId,
+            runId: claudeRunId,
+            occurredAt: now,
+            payload: {
+              id: attemptId,
+              runId: claudeRunId,
+              attemptOrdinal: 1,
+              rootNodeId,
+              providerInstanceId: claudeInstanceId,
+              providerThreadId: claudeProviderThreadId,
+              providerTurnId,
+              reason: "initial",
+              status,
+              startedAt: now,
+              completedAt: now,
+            },
+          },
+          {
+            id: EventId.make(`ev-turn-claude-${status}`),
+            type: "provider-turn.updated",
+            threadId: sourceThreadId,
+            occurredAt: now,
+            payload: {
+              id: providerTurnId,
+              providerThreadId: claudeProviderThreadId,
+              nodeId: rootNodeId,
+              runAttemptId: attemptId,
+              nativeTurnRef: {
+                driver: ProviderDriverKind.make("claudeAgent"),
+                nativeId: "turn:synthetic",
+                strength: "weak",
+              },
+              ordinal: 1,
+              status,
+              startedAt: now,
+              completedAt: now,
+            },
+          },
+          {
+            id: EventId.make(`ev-run-claude-${status}`),
+            type: "run.created",
+            threadId: sourceThreadId,
+            runId: claudeRunId,
+            occurredAt: now,
+            payload: {
+              id: claudeRunId,
+              threadId: sourceThreadId,
+              ordinal: 1,
+              providerInstanceId: claudeInstanceId,
+              modelSelection: claudeSelection,
+              providerThreadId: claudeProviderThreadId,
+              userMessageId: MessageId.make(`msg-claude-${status}`),
+              rootNodeId,
+              activeAttemptId: attemptId,
+              status,
+              queuePosition: null,
+              requestedAt: now,
+              startedAt: now,
+              completedAt: now,
+              checkpointId: null,
+              contextHandoffId: null,
+            },
+          },
+          {
+            id: EventId.make(`ev-pt-other-${status}`),
+            type: "provider-thread.updated",
+            threadId: sourceThreadId,
+            occurredAt: now,
+            payload: {
+              id: otherProviderThreadId,
+              driver: ProviderDriverKind.make("codex"),
+              providerInstanceId: otherInstanceId,
+              providerSessionId: null,
+              appThreadId: sourceThreadId,
+              ownerNodeId: null,
+              nativeThreadRef: {
+                driver: ProviderDriverKind.make("codex"),
+                nativeId: "other-native-session",
+                strength: "strong",
+              },
+              nativeConversationHeadRef: null,
+              status: "idle",
+              firstRunOrdinal: 2,
+              lastRunOrdinal: 2,
+              handoffIds: [],
+              forkedFrom: null,
+              createdAt: now,
+              updatedAt: now,
+            },
+          },
+          {
+            id: EventId.make(`ev-run-other-${status}`),
+            type: "run.created",
+            threadId: sourceThreadId,
+            runId: otherRunId,
+            occurredAt: now,
+            payload: {
+              id: otherRunId,
+              threadId: sourceThreadId,
+              ordinal: 2,
+              providerInstanceId: otherInstanceId,
+              modelSelection: otherSelection,
+              providerThreadId: otherProviderThreadId,
+              userMessageId: MessageId.make(`msg-other-${status}`),
+              rootNodeId: null,
+              activeAttemptId: null,
+              status: "completed",
+              queuePosition: null,
+              requestedAt: now,
+              startedAt: now,
+              completedAt: now,
+              checkpointId: null,
+              contextHandoffId: null,
+            },
+          },
+        ],
+      });
+
+      yield* orchestrator.dispatch({
+        type: "thread.fork",
+        commandId: CommandId.make(`fork-${status}`),
+        sourceThreadId,
+        targetThreadId,
+        sourcePoint: { type: "run", runId: claudeRunId },
+        createdBy: "user",
+        creationSource: "web",
+      });
+
+      const forkedBeforeSend = yield* orchestrator.getThreadProjection(targetThreadId);
+      assert.equal(forkedBeforeSend.thread.providerInstanceId, claudeInstanceId);
+      assert.deepEqual(forkedBeforeSend.thread.modelSelection, claudeSelection);
+
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`continue-${status}`),
+        threadId: targetThreadId,
+        messageId: MessageId.make(`continue-msg-${status}`),
+        text: "Continue on Claude",
+        attachments: [],
+        modelSelection: claudeSelection,
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+
+      const target = yield* orchestrator.getThreadProjection(targetThreadId);
+      assert.equal(target.contextTransfers[0]?.status, "pending");
+      assert.isNull(target.contextTransfers[0]?.resolution);
+      assert.deepEqual(target.contextHandoffs, []);
+      assert.deepEqual(target.providerThreads[0]?.forkedFrom, {
+        providerThreadId: claudeProviderThreadId,
+        providerTurnId,
+      });
+    }).pipe(
+      Effect.provide(
+        ProviderReplayHarness.layerWithRegistry(
+          { name: `fork-unsuccessful-after-switch-${status}` },
+          ProviderAdapterRegistry.layerFromAdapters([forkCases[1]!.adapter, forkCases[0]!.adapter]),
+          { runEffectWorker: false },
+        ),
+      ),
+    ),
+);
+
+it.effect(
+  "executes native forkThread for a failed Claude head run through ProviderTurnStartService",
+  () =>
+    Effect.gen(function* () {
+      const driver = ProviderDriverKind.make("claudeAgent");
+      const instanceId = ProviderInstanceId.make("claudeAgent");
+      const modelSelection = { instanceId, model: "claude-opus-5-6" };
+      const started = yield* Deferred.make<ProviderAdapter.ProviderAdapterV2TurnInput>();
+      let forkCalls = 0;
+      const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+        instanceId,
+        driver,
+        getCapabilities: () => Effect.succeed(ClaudeProviderCapabilitiesV2),
+        planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
+        openSession: (input) =>
+          Effect.gen(function* () {
+            const now = yield* DateTime.now;
+            return {
+              instanceId,
+              driver,
+              providerSessionId: input.providerSessionId,
+              providerSession: {
+                id: input.providerSessionId,
+                driver,
+                providerInstanceId: instanceId,
+                cwd: input.runtimePolicy.cwd ?? "/tmp",
+                model: modelSelection.model,
+                status: "ready",
+                capabilities: ClaudeProviderCapabilitiesV2,
+                createdAt: now,
+                updatedAt: now,
+                lastError: null,
+              },
+              events: Stream.never,
+              ensureThread: () => Effect.die("expected native forkThread, not ensureThread"),
+              resumeThread: ({ providerThread }) => Effect.succeed(providerThread),
+              startTurn: (turn) => Deferred.succeed(started, turn).pipe(Effect.asVoid),
+              steerTurn: () => Effect.void,
+              interruptTurn: () => Effect.void,
+              respondToRuntimeRequest: () => Effect.void,
+              readThreadSnapshot: () => Effect.die("unused"),
+              rollbackThread: () => Effect.die("unused"),
+              forkThread: ({ sourceProviderThread, targetThreadId }) => {
+                forkCalls += 1;
+                return Effect.succeed({
+                  ...sourceProviderThread,
+                  appThreadId: targetThreadId,
+                  nativeThreadRef: {
+                    driver,
+                    nativeId: "native-forked-after-limit",
+                    strength: "strong",
+                  },
+                  updatedAt: now,
+                });
+              },
+            } satisfies ProviderAdapter.ProviderAdapterV2SessionRuntime;
+          }),
+      };
+
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const now = yield* DateTime.now;
+        const sourceThreadId = ThreadId.make("fork-failed-head-exec-source");
+        const targetThreadId = ThreadId.make("fork-failed-head-exec-target");
+        const providerThreadId = ProviderThreadId.make("fork-failed-head-exec-pt");
+        const sourceRunId = RunId.make("fork-failed-head-exec-run");
+        const attemptId = RunAttemptId.make("fork-failed-head-exec-attempt");
+        const providerTurnId = ProviderTurnId.make("fork-failed-head-exec-turn");
+        const rootNodeId = NodeId.make("fork-failed-head-exec-node");
+
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("fork-failed-head-exec-create"),
+          threadId: sourceThreadId,
+          projectId: ProjectId.make("fork-failed-head-exec-project"),
+          title: "Failed head exec",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make("fork-failed-head-exec-ev-pt"),
+              type: "provider-thread.updated",
+              threadId: sourceThreadId,
+              occurredAt: now,
+              payload: {
+                id: providerThreadId,
+                driver,
+                providerInstanceId: instanceId,
+                providerSessionId: null,
+                appThreadId: sourceThreadId,
+                ownerNodeId: null,
+                nativeThreadRef: { driver, nativeId: "claude-limit-source", strength: "strong" },
+                nativeConversationHeadRef: null,
+                status: "idle",
+                firstRunOrdinal: 1,
+                lastRunOrdinal: 1,
+                handoffIds: [],
+                forkedFrom: null,
+                createdAt: now,
+                updatedAt: now,
+              },
+            },
+            {
+              id: EventId.make("fork-failed-head-exec-ev-attempt"),
+              type: "run-attempt.created",
+              threadId: sourceThreadId,
+              runId: sourceRunId,
+              occurredAt: now,
+              payload: {
+                id: attemptId,
+                runId: sourceRunId,
+                attemptOrdinal: 1,
+                rootNodeId,
+                providerInstanceId: instanceId,
+                providerThreadId,
+                providerTurnId,
+                reason: "initial",
+                status: "failed",
+                startedAt: now,
+                completedAt: now,
+              },
+            },
+            {
+              id: EventId.make("fork-failed-head-exec-ev-turn"),
+              type: "provider-turn.updated",
+              threadId: sourceThreadId,
+              occurredAt: now,
+              payload: {
+                id: providerTurnId,
+                providerThreadId,
+                nodeId: rootNodeId,
+                runAttemptId: attemptId,
+                nativeTurnRef: { driver, nativeId: "turn:synthetic", strength: "weak" },
+                ordinal: 1,
+                status: "failed",
+                startedAt: now,
+                completedAt: now,
+              },
+            },
+            {
+              id: EventId.make("fork-failed-head-exec-ev-run"),
+              type: "run.created",
+              threadId: sourceThreadId,
+              runId: sourceRunId,
+              occurredAt: now,
+              payload: {
+                id: sourceRunId,
+                threadId: sourceThreadId,
+                ordinal: 1,
+                providerInstanceId: instanceId,
+                modelSelection,
+                providerThreadId,
+                userMessageId: MessageId.make("fork-failed-head-exec-msg"),
+                rootNodeId,
+                activeAttemptId: attemptId,
+                status: "failed",
+                queuePosition: null,
+                requestedAt: now,
+                startedAt: now,
+                completedAt: now,
+                checkpointId: null,
+                contextHandoffId: null,
+              },
+            },
+          ],
+        });
+
+        yield* orchestrator.dispatch({
+          type: "thread.fork",
+          commandId: CommandId.make("fork-failed-head-exec-fork"),
+          sourceThreadId,
+          targetThreadId,
+          sourcePoint: { type: "run", runId: sourceRunId },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("fork-failed-head-exec-send"),
+          threadId: targetThreadId,
+          messageId: MessageId.make("fork-failed-head-exec-continue"),
+          text: "Continue natively",
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* worker.drain();
+
+        const startedTurn = yield* Deferred.await(started);
+        assert.equal(forkCalls, 1);
+        assert.equal(
+          startedTurn.providerThread.nativeThreadRef?.nativeId,
+          "native-forked-after-limit",
+        );
+        assert.equal(startedTurn.message.text, "Continue natively");
+        const target = yield* orchestrator.getThreadProjection(targetThreadId);
+        assert.equal(target.contextTransfers[0]?.resolution?.strategy, "native_fork");
+        assert.deepEqual(target.contextHandoffs, []);
+      }).pipe(
+        Effect.provide(
+          ProviderReplayHarness.layerWithRegistry(
+            { name: "fork-failed-head-exec" },
+            ProviderAdapterRegistry.layerFromAdapters([adapter]),
+            { runEffectWorker: false },
+          ),
+        ),
+      );
+    }),
+);

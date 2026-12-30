@@ -5,6 +5,7 @@ import {
   OrchestrationV2ProviderCapabilities,
   type OrchestrationV2GoalCommand,
   type OrchestrationV2ProviderGoalStatus,
+  type OrchestrationV2ProviderTurn,
   type OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
   ProviderInstanceId,
@@ -154,6 +155,39 @@ export function isActiveRun(run: OrchestrationV2Run): boolean {
   );
 }
 
+export function hasRealNativeTurnCursor(
+  nativeTurnRef: OrchestrationV2ProviderTurn["nativeTurnRef"] | undefined,
+): boolean {
+  return (
+    nativeTurnRef != null &&
+    nativeTurnRef.nativeId !== null &&
+    !nativeTurnRef.nativeId.startsWith("turn:")
+  );
+}
+
+/**
+ * Completed and waiting runs always native-fork; unsuccessful runs (failed / usage-limit /
+ * interrupted / cancelled) native-fork too when no later run wrote to the same provider thread,
+ * or when the run recorded a real native cursor to bound later turns.
+ */
+export function canNativeForkSourceRun(input: {
+  readonly sourceRunStatus: OrchestrationV2Run["status"];
+  readonly fromSpecificTurn: boolean;
+  readonly hasRealNativeTurnCursor: boolean;
+}): boolean {
+  if (input.sourceRunStatus === "completed" || input.sourceRunStatus === "waiting") {
+    return true;
+  }
+  if (
+    input.sourceRunStatus === "failed" ||
+    input.sourceRunStatus === "interrupted" ||
+    input.sourceRunStatus === "cancelled"
+  ) {
+    return !input.fromSpecificTurn || input.hasRealNativeTurnCursor;
+  }
+  return false;
+}
+
 /**
  * Providers that key forks on native turn ids can only fork a busy source from a turn with one;
  * a synthetic or missing boundary would fork the live conversation, including the running turn.
@@ -272,6 +306,7 @@ export interface CommandPolicyV2Shape {
       readonly sameProvider: boolean;
       readonly hasStrongNativeSource: boolean;
       readonly hasNativeTurnBoundary: boolean;
+      readonly hasRealNativeTurnCursor?: boolean;
       readonly sourceRunStatus: OrchestrationV2Run["status"];
       readonly fromSpecificTurn: boolean;
       /** Later source runs are still active. */
@@ -436,9 +471,14 @@ const ensureContextHandoff: CommandPolicyV2Shape["ensureContextHandoff"] = (inpu
 };
 
 const decideForkExecution: CommandPolicyV2Shape["decideForkExecution"] = (input) => {
-  // Unsuccessful runs may lack native cursors; fork bounded transcripts to exclude later turns.
+  // Unsuccessful runs native-fork at the provider thread head or when they recorded a real cursor;
+  // otherwise fall back to bounded portable history so later turns on the same thread cannot leak.
   const canForkNatively =
-    (input.sourceRunStatus === "completed" || input.sourceRunStatus === "waiting") &&
+    canNativeForkSourceRun({
+      sourceRunStatus: input.sourceRunStatus,
+      fromSpecificTurn: input.fromSpecificTurn,
+      hasRealNativeTurnCursor: input.hasRealNativeTurnCursor ?? false,
+    }) &&
     input.sameProvider &&
     input.hasStrongNativeSource &&
     (!input.sourceBusy ||

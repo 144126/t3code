@@ -2962,6 +2962,155 @@ describe("ClaudeAdapterV2 native fork", () => {
       ),
     ),
   );
+
+  it.effect(
+    "retries at the provider thread head when a failed head turn's cursor UUID is missing from the transcript",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const attachmentsDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-claude-v2-fork-head-fallback-attachments-",
+        });
+        const configDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-claude-head-fallback-",
+        });
+        const sourceSessionId = "22222222-2222-4222-8222-222222222222";
+        const persistedCursor = "bbbbbbbb-0000-4000-8000-000000000002";
+        const unpersistedErrorCursor = "bbbbbbbb-0000-4000-8000-000000000099";
+        const projectDir = NodePath.join(configDir, "projects", "-workspace");
+        yield* fileSystem.makeDirectory(projectDir, { recursive: true });
+        const entry = (uuid: string, parentUuid: string | null, message: unknown) => ({
+          type: parentUuid === null ? "user" : "assistant",
+          uuid,
+          parentUuid,
+          sessionId: sourceSessionId,
+          cwd: "/workspace",
+          isSidechain: false,
+          timestamp: "2026-10-01T00:00:00.000Z",
+          message,
+        });
+        yield* fileSystem.writeFileString(
+          NodePath.join(projectDir, `${sourceSessionId}.jsonl`),
+          [
+            entry("bbbbbbbb-0000-4000-8000-000000000001", null, { role: "user", content: "hello" }),
+            entry(persistedCursor, "bbbbbbbb-0000-4000-8000-000000000001", {
+              role: "assistant",
+              content: [{ type: "text", text: "prior native answer" }],
+            }),
+          ]
+            .map((line) => JSON.stringify(line))
+            .join("\n"),
+        );
+        const realRunner = yield* ClaudeAdapterV2.ClaudeAgentSdkQueryRunner.pipe(
+          Effect.provide(
+            ClaudeAdapterV2.layerQueryRunner.pipe(
+              Layer.provide(PortScanner.layerTest),
+              Layer.provide(
+                Layer.succeed(ProviderEventLoggers.ProviderEventLoggers, {
+                  native: undefined,
+                  canonical: undefined,
+                }),
+              ),
+            ),
+          ),
+        );
+        const forkCalls: Array<ClaudeAdapterV2.ClaudeAgentSdkSessionForkInput> = [];
+        const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
+          instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+          settings: DEFAULT_CLAUDE_SETTINGS,
+          environment: { CLAUDE_CONFIG_DIR: configDir },
+          attachmentsDir,
+          fileSystem,
+          path: yield* Path.Path,
+          random: yield* SecureRandom.SecureRandom,
+          idAllocator,
+          queryRunner: {
+            allocateSessionId: Effect.succeed(sourceSessionId),
+            open: () => Effect.die("unexpected open"),
+            forkSession: (input) =>
+              Effect.gen(function* () {
+                forkCalls.push(input);
+                return yield* realRunner.forkSession(input);
+              }),
+            subagentLaunchToolUseId: () => Effect.succeed(null),
+            subagentModel: () => Effect.succeed(null),
+            assertComplete: Effect.void,
+          },
+        });
+        const providerSessionId = ProviderSessionId.make("provider-session-claude-head-fallback");
+        const sourceThreadId = ThreadId.make("thread-claude-head-fallback-source");
+        const targetThreadId = ThreadId.make("thread-claude-head-fallback-target");
+        const runtime = yield* adapter.openSession({
+          threadId: sourceThreadId,
+          providerSessionId,
+          modelSelection: {
+            instanceId: ProviderInstanceId.make(ClaudeAdapterV2.CLAUDE_PROVIDER),
+            model: "claude-sonnet-4-6",
+          },
+          runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            cwd: "/workspace",
+          }),
+        });
+        const sourceProviderThread = yield* runtime.ensureThread({
+          threadId: sourceThreadId,
+          modelSelection: {
+            instanceId: ProviderInstanceId.make(ClaudeAdapterV2.CLAUDE_PROVIDER),
+            model: "claude-sonnet-4-6",
+          },
+          runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            cwd: "/workspace",
+          }),
+        });
+        const now = yield* DateTime.now;
+        const failedTurnId = ProviderTurnId.make("provider-turn-claude-usage-limit");
+        const forkedProviderThread = yield* runtime.forkThread({
+          sourceProviderThread,
+          sourceProviderTurns: [
+            {
+              id: failedTurnId,
+              providerThreadId: sourceProviderThread.id,
+              nodeId: NodeId.make("node-claude-usage-limit"),
+              runAttemptId: RunAttemptId.make("run-attempt-claude-usage-limit"),
+              nativeTurnRef: {
+                driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+                nativeId: unpersistedErrorCursor,
+                strength: "weak",
+              },
+              ordinal: 1,
+              status: "failed",
+              startedAt: now,
+              completedAt: now,
+            },
+          ],
+          providerTurnId: failedTurnId,
+          targetThreadId,
+        });
+
+        assert.equal(forkCalls.length, 2);
+        assert.deepEqual(forkCalls[0]?.options, { upToMessageId: unpersistedErrorCursor });
+        assert.deepEqual(forkCalls[1]?.options, {});
+        const forkedSessionId = forkedProviderThread.nativeThreadRef?.nativeId;
+        assert.isString(forkedSessionId);
+        const forkedTranscript = yield* fileSystem.readFileString(
+          NodePath.join(projectDir, `${forkedSessionId}.jsonl`),
+        );
+        assert.include(forkedTranscript, "prior native answer");
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+  );
 });
 
 function makeFakeClaudeCli(answerSetServers = true) {

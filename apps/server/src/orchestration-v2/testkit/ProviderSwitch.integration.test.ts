@@ -5926,4 +5926,163 @@ describe("orchestration v2 provider switching", () => {
       );
     }),
   );
+
+  it.effect(
+    "resumes the first Claude account's native session on a second linked Claude account after switching away to another provider",
+    () =>
+      Effect.gen(function* () {
+        const cwd = yield* checkpointWorkspace("linked-claude-round-trip");
+        const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const claudeSecondSelection: ModelSelection = {
+          instanceId: ProviderInstanceId.make("claude-account-2"),
+          model: "claude-opus-5-6",
+        };
+        const adapters = [
+          makeTestAdapter({
+            instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+            driver: CLAUDE_DRIVER,
+            capabilities: ClaudeProviderCapabilitiesV2,
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            responseByRunOrdinal: { 1: "Claude account 1 established full native context." },
+            capturedTurns,
+          }),
+          makeTestAdapter({
+            instanceId: claudeSecondSelection.instanceId,
+            driver: CLAUDE_DRIVER,
+            capabilities: ClaudeProviderCapabilitiesV2,
+            modelSelection: claudeSecondSelection,
+            responseByRunOrdinal: { 3: "Claude account 2 resumed native session with delta." },
+            capturedTurns,
+          }),
+          makeTestAdapter({
+            instanceId: CODEX_MODEL_SELECTION.instanceId,
+            driver: CODEX_DRIVER,
+            capabilities: CodexProviderCapabilitiesV2,
+            modelSelection: CODEX_MODEL_SELECTION,
+            responseByRunOrdinal: { 2: "Other provider did middle step." },
+            capturedTurns,
+          }),
+        ];
+        const layerRegistry = Layer.succeed(
+          ProviderAdapterRegistry.ProviderAdapterRegistryV2,
+          ProviderAdapterRegistry.ProviderAdapterRegistryV2.of({
+            get: (instanceId) => {
+              const adapter = adapters.find((candidate) => candidate.instanceId === instanceId);
+              return adapter === undefined
+                ? Effect.fail(
+                    new ProviderAdapterRegistry.ProviderAdapterRegistryLookupError({ instanceId }),
+                  )
+                : Effect.succeed(adapter);
+            },
+            list: () => Effect.succeed(adapters.map((adapter) => adapter.instanceId)),
+            getMetadata: (instanceId) => {
+              const adapter = adapters.find((candidate) => candidate.instanceId === instanceId);
+              if (adapter === undefined) {
+                return Effect.fail(
+                  new ProviderAdapterRegistry.ProviderAdapterRegistryLookupError({ instanceId }),
+                );
+              }
+              return Effect.succeed({
+                driver: adapter.driver,
+                continuationKey:
+                  adapter.driver === CLAUDE_DRIVER
+                    ? "claude:shared-projects-dir"
+                    : `${adapter.driver}:instance:${instanceId}`,
+                enabled: true,
+                capabilities:
+                  adapter.driver === CLAUDE_DRIVER
+                    ? ClaudeProviderCapabilitiesV2
+                    : CodexProviderCapabilitiesV2,
+              });
+            },
+          }),
+        );
+
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const testThreadId = ThreadId.make("thread:linked-claude-round-trip");
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make("command:linked-claude-round-trip:create"),
+            threadId: testThreadId,
+            projectId,
+            title: "Linked Claude round trip",
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: cwd,
+          });
+          let step = 0;
+          const send = (text: string, modelSelection: ModelSelection) =>
+            Effect.gen(function* () {
+              step += 1;
+              yield* orchestrator.dispatch({
+                type: "message.dispatch",
+                createdBy: "user",
+                creationSource: "web",
+                commandId: CommandId.make(`command:linked-claude-round-trip:msg-${step}`),
+                threadId: testThreadId,
+                messageId: MessageId.make(`message:linked-claude-round-trip:${step}`),
+                text,
+                attachments: [],
+                modelSelection,
+                dispatchMode: { type: "start_immediately" },
+              });
+              yield* worker.drain();
+              yield* waitForIdle(testThreadId);
+              yield* worker.drain();
+              return yield* orchestrator.getThreadProjection(testThreadId);
+            });
+
+          const afterRun1 = yield* send("Initial Claude work", CLAUDE_MODEL_SELECTION);
+          const claudeThreadId = afterRun1.thread.activeProviderThreadId;
+          const claudeNativeId = afterRun1.providerThreads.find(
+            (candidate) => candidate.id === claudeThreadId,
+          )?.nativeThreadRef?.nativeId;
+          assert.isString(claudeNativeId);
+
+          yield* send("Temporary detour on another provider", CODEX_MODEL_SELECTION);
+
+          const afterRun3 = yield* send("Back to Claude on account 2", claudeSecondSelection);
+          const run3 = afterRun3.runs.find((run) => run.ordinal === 3)!;
+          assert.equal(run3.status, "completed");
+          assert.equal(run3.providerThreadId, claudeThreadId);
+          const resumedThread = afterRun3.providerThreads.find(
+            (candidate) => candidate.id === claudeThreadId,
+          );
+          assert.equal(resumedThread?.providerInstanceId, claudeSecondSelection.instanceId);
+          assert.equal(resumedThread?.nativeThreadRef?.nativeId, claudeNativeId);
+          const run3Handoff = afterRun3.contextHandoffs.find(
+            (handoff) => handoff.targetRunId === run3.id,
+          );
+          assert.equal(run3Handoff?.strategy, "delta_since_target_last_seen");
+          assert.deepEqual(run3Handoff?.coveredRunOrdinals, { from: 2, to: 2 });
+          const run3Turn = (yield* Ref.get(capturedTurns)).at(-1)!;
+          assert.include(run3Turn.text, "Other provider did middle step.");
+          assert.notInclude(run3Turn.text, "Claude account 1 established full native context.");
+        }).pipe(
+          Effect.provide(
+            ProviderReplayHarness.layerWithRegistry(
+              {
+                name: "linked-claude-round-trip",
+                runtimePolicyOverride: {
+                  cwd,
+                  approvalPolicy: "never",
+                  sandboxPolicy: {
+                    type: "readOnly",
+                    access: { type: "fullAccess" },
+                    networkAccess: false,
+                  },
+                },
+              },
+              layerRegistry,
+            ),
+          ),
+        );
+      }),
+  );
 });

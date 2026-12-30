@@ -3419,6 +3419,26 @@ const claudeCursorBeforeCompaction = (
   return earlierTurn === undefined ? null : claudeTurnCursor(earlierTurn);
 };
 
+const isClaudeForkHeadTurn = (input: ProviderAdapter.ProviderAdapterV2ForkThreadInput): boolean => {
+  if (input.providerTurnId === undefined || input.sourceProviderTurns === undefined) {
+    return true;
+  }
+  const sourceTurns = input.sourceProviderTurns
+    .filter((turn) => turn.providerThreadId === input.sourceProviderThread.id)
+    .toSorted((left, right) => left.ordinal - right.ordinal);
+  const boundaryIndex = sourceTurns.findIndex((turn) => turn.id === input.providerTurnId);
+  return boundaryIndex >= 0 && sourceTurns.length === boundaryIndex + 1;
+};
+
+const isClaudeForkUpToMessageNotFound = (error: ClaudeAgentSdkQueryRunnerError): boolean => {
+  const causeMessage =
+    error.cause instanceof Error ? error.cause.message : String(error.cause ?? "");
+  return (
+    /upToMessageId not found|Message .+ not found in session/i.test(error.message) ||
+    /upToMessageId not found|Message .+ not found in session/i.test(causeMessage)
+  );
+};
+
 const resolveClaudeForkUpToMessageId = Effect.fn("ClaudeAdapterV2.resolveForkUpToMessageId")(
   function* (input: ProviderAdapter.ProviderAdapterV2ForkThreadInput) {
     if (input.providerTurnId === undefined || input.sourceProviderTurns === undefined) {
@@ -17159,13 +17179,37 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               // Let the SDK find the session by ID within this Claude home.
               const forkOptions: ForkSessionOptions =
                 upToMessageId === undefined ? {} : { upToMessageId };
-              const forked = yield* queryRunner.forkSession({
-                sessionId: sourceNativeThreadId,
-                options: forkOptions,
-                environment: adapterOptions.environment,
-                threadId: forkInput.targetThreadId,
-                providerSessionId: input.providerSessionId,
-              });
+              const forked = yield* queryRunner
+                .forkSession({
+                  sessionId: sourceNativeThreadId,
+                  options: forkOptions,
+                  environment: adapterOptions.environment,
+                  threadId: forkInput.targetThreadId,
+                  providerSessionId: input.providerSessionId,
+                })
+                .pipe(
+                  Effect.catchIf(
+                    (error) =>
+                      upToMessageId !== undefined &&
+                      isClaudeForkHeadTurn(forkInput) &&
+                      isClaudeForkUpToMessageNotFound(error),
+                    () =>
+                      Effect.gen(function* () {
+                        // A failed/usage-limited head turn can record a synthetic SDK error UUID
+                        // that is not in the JSONL transcript; fork the provider thread head instead.
+                        const headId = yield* getNativeConversationHeadId(
+                          forkInput.sourceProviderThread,
+                        );
+                        return yield* queryRunner.forkSession({
+                          sessionId: sourceNativeThreadId,
+                          options: headId === undefined ? {} : { upToMessageId: headId },
+                          environment: adapterOptions.environment,
+                          threadId: forkInput.targetThreadId,
+                          providerSessionId: input.providerSessionId,
+                        });
+                      }),
+                  ),
+                );
               yield* Ref.update(openedNativeThreads, (current) => {
                 const updated = new Set(current);
                 updated.add(forked.sessionId);

@@ -58,7 +58,12 @@ import type * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
-import { canForkBusySourceNatively, isActiveRun } from "./CommandPolicy.ts";
+import {
+  canForkBusySourceNatively,
+  canNativeForkSourceRun,
+  hasRealNativeTurnCursor,
+  isActiveRun,
+} from "./CommandPolicy.ts";
 import { contextBoundaryOrdinal, isScheduledFreshRun } from "./contextBoundary.ts";
 import {
   DEFAULT_HANDOFF_TOKEN_CAP,
@@ -1929,12 +1934,40 @@ export const layer: Layer.Layer<
             });
           }
           // The source may have started a turn after dispatch planned this fork.
-          const sourceBusy = sourceProjection.runs.some(
-            (candidate) => candidate.ordinal > sourceRun.ordinal && isActiveRun(candidate),
+          const sourceRunsAfterFork = sourceProjection.runs.filter(
+            (candidate) => candidate.ordinal > sourceRun.ordinal,
           );
+          const sourceBusy = sourceRunsAfterFork.some(isActiveRun);
+          const rolledBackRunIds = new Set(
+            sourceRunsAfterFork
+              .filter((candidate) => candidate.status === "rolled_back")
+              .map((candidate) => candidate.id),
+          );
+          const hasLaterSameProviderRuns = sourceRunsAfterFork.some(
+            (candidate) =>
+              candidate.providerThreadId === sourceProviderThread.id &&
+              candidate.status !== "rolled_back",
+          );
+          const fromSpecificTurn =
+            sourceProviderTurn === undefined
+              ? hasLaterSameProviderRuns
+              : hasLaterSameProviderRuns ||
+                sourceProjection.providerTurns.some(
+                  (turn) =>
+                    turn.providerThreadId === sourceProviderTurn.providerThreadId &&
+                    turn.ordinal > sourceProviderTurn.ordinal &&
+                    !sourceProjection.attempts.some(
+                      (attempt) =>
+                        attempt.id === turn.runAttemptId && rolledBackRunIds.has(attempt.runId),
+                    ),
+                );
           let nativeForkFailure: string | undefined;
           if (
-            (sourceRun.status === "completed" || sourceRun.status === "waiting") &&
+            canNativeForkSourceRun({
+              sourceRunStatus: sourceRun.status,
+              fromSpecificTurn,
+              hasRealNativeTurnCursor: hasRealNativeTurnCursor(sourceProviderTurn?.nativeTurnRef),
+            }) &&
             (!sourceBusy ||
               canForkBusySourceNatively(
                 session.providerSession.capabilities,

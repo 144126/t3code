@@ -286,3 +286,39 @@ it.effect("marks only requested forks as side chats and inherits parent permissi
     assert.equal(fromDelegated.cause, "A subagent cannot start a side chat.");
   }),
 );
+
+it.effect("defaults a run fork to the forked run's model after a later provider switch", () =>
+  Effect.gen(function* () {
+    const claudeInstanceId = ProviderInstanceId.make("claudeAgent");
+    const claudeSelection = {
+      instanceId: claudeInstanceId,
+      model: "claude-opus-5-6",
+    } satisfies ModelSelection;
+    const geminiInstanceId = ProviderInstanceId.make("antigravity");
+    const geminiSelection = {
+      instanceId: geminiInstanceId,
+      model: "gemini-4-neon",
+    } satisfies ModelSelection;
+    const sourceRun: OrchestrationV2Run = {
+      ...makeSourceRun("completed"),
+      providerInstanceId: claudeInstanceId,
+      modelSelection: claudeSelection,
+    };
+    const switchedProjection: OrchestrationV2ThreadProjection = {
+      ...makeSourceProjection(sourceRun),
+      thread: {
+        ...makeSourceThread(),
+        providerInstanceId: geminiInstanceId,
+        modelSelection: geminiSelection,
+      },
+    };
+
+    const fork = yield* planFork(sourceRun, switchedProjection);
+    assert.equal(fork.targetThread.providerInstanceId, claudeInstanceId);
+    assert.deepEqual(fork.targetThread.modelSelection, claudeSelection);
+
+    const sideChat = yield* planFork(sourceRun, switchedProjection, { sideChat: true });
+    assert.equal(sideChat.targetThread.providerInstanceId, geminiInstanceId);
+    assert.deepEqual(sideChat.targetThread.modelSelection, geminiSelection);
+  }),
+);

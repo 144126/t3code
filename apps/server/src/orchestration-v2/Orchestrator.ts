@@ -146,6 +146,7 @@ import {
   CommandPolicyV2,
   followUpOwnerRun,
   goalCommandStopsActiveRun,
+  hasRealNativeTurnCursor,
   isActiveRun,
   isNativeMaintenanceCommand,
   providerSwitchWaitsForTurn,
@@ -1753,29 +1754,6 @@ function uniqueSessions(
   return Array.from(new Map(sessions.map((session) => [session.id, session])).values());
 }
 
-function rootProviderThreadsForProvider(
-  projection: Pick<
-    OrchestrationV2ThreadProjection,
-    "providerThreads" | "thread" | "runs" | "turnItems"
-  >,
-  providerInstanceId: ModelSelection["instanceId"],
-): ReadonlyArray<OrchestrationV2ProviderThread> {
-  const boundary = contextBoundaryOrdinal(projection);
-  return projection.providerThreads
-    .filter(
-      (providerThread) =>
-        providerThread.providerInstanceId === providerInstanceId &&
-        providerThread.appThreadId === projection.thread.id &&
-        providerThread.ownerNodeId === null &&
-        !providerThreadPredatesBoundary(providerThread, boundary),
-    )
-    .toSorted(
-      (left, right) =>
-        (right.lastRunOrdinal ?? 0) - (left.lastRunOrdinal ?? 0) ||
-        DateTime.toEpochMillis(right.updatedAt) - DateTime.toEpochMillis(left.updatedAt),
-    );
-}
-
 function isHandoffSourceRun(run: OrchestrationV2Run): boolean {
   return (
     run.status === "completed" ||
@@ -1886,6 +1864,42 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return from.driver === to.driver && from.continuationKey === to.continuationKey;
     },
     Effect.orElseSucceed(() => false),
+  );
+
+  /** Root provider threads reusable by `targetInstanceId`, including linked accounts that share native history. */
+  const rootProviderThreadsForHistory = Effect.fn("Orchestrator.rootProviderThreadsForHistory")(
+    function* (
+      projection: Pick<
+        OrchestrationV2ThreadProjection,
+        "providerThreads" | "thread" | "runs" | "turnItems"
+      >,
+      targetInstanceId: ModelSelection["instanceId"],
+    ) {
+      const boundary = contextBoundaryOrdinal(projection);
+      const candidates = projection.providerThreads
+        .filter(
+          (providerThread) =>
+            providerThread.appThreadId === projection.thread.id &&
+            providerThread.ownerNodeId === null &&
+            !providerThreadPredatesBoundary(providerThread, boundary),
+        )
+        .toSorted(
+          (left, right) =>
+            (right.lastRunOrdinal ?? 0) - (left.lastRunOrdinal ?? 0) ||
+            DateTime.toEpochMillis(right.updatedAt) - DateTime.toEpochMillis(left.updatedAt),
+        );
+      const matching: Array<OrchestrationV2ProviderThread> = [];
+      for (const candidate of candidates) {
+        if (
+          candidate.providerInstanceId === targetInstanceId ||
+          (candidate.nativeThreadRef !== null &&
+            (yield* sharesNativeHistory(candidate.providerInstanceId, targetInstanceId)))
+        ) {
+          matching.push(candidate);
+        }
+      }
+      return matching;
+    },
   );
 
   /** The driver when this provider runs `/goal` natively, else undefined. */
@@ -2991,7 +3005,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? activeProviderThread?.providerInstanceId === queuedRun.providerInstanceId &&
           !providerThreadPredatesBoundary(activeProviderThread, contextBoundary)
           ? activeProviderThread
-          : rootProviderThreadsForProvider(projection, queuedRun.providerInstanceId)[0]
+          : (yield* rootProviderThreadsForHistory(projection, queuedRun.providerInstanceId))[0]
         : freshContext &&
             // The reserved row belongs to the instance the run queued on, which may have changed.
             (storedProviderThread.providerInstanceId !== queuedRun.providerInstanceId ||
@@ -3308,6 +3322,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           .pipe(mapQueuedStartError));
       const providerSessionId =
         (!canResumeAcrossInstances &&
+        queuedProviderThread.providerInstanceId === queuedRun.providerInstanceId &&
         queuedProviderThread.providerSessionId !== null &&
         !switchPlan?.releaseProviderSessionIds.includes(queuedProviderThread.providerSessionId)
           ? queuedProviderThread.providerSessionId
@@ -3331,6 +3346,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ));
       const providerThread: OrchestrationV2ProviderThread = {
         ...deliveryProviderThread,
+        providerInstanceId: queuedRun.providerInstanceId,
         providerSessionId,
         status: deliveryProviderThread.status === "error" ? "error" : "not_loaded",
         firstRunOrdinal: queuedProviderThread.firstRunOrdinal ?? ordinal,
@@ -7466,12 +7482,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           strategy: "full_thread_summary",
         }),
       );
-      const existingTargetProviderThread = rootProviderThreadsForProvider(
+      const existingTargetProviderThread = (yield* rootProviderThreadsForHistory(
         input.projection,
         input.modelSelection.instanceId,
-      ).find((candidate) => candidate.id !== providerThread.id);
+      )).find((candidate) => candidate.id !== providerThread.id);
+      const reusingDifferentTargetInstance =
+        existingTargetProviderThread !== undefined &&
+        existingTargetProviderThread.providerInstanceId !== input.modelSelection.instanceId;
       const targetProviderSessionId =
-        existingTargetProviderThread?.providerSessionId ??
+        (reusingDifferentTargetInstance
+          ? undefined
+          : existingTargetProviderThread?.providerSessionId) ??
         (yield* mapDispatchError(input.command)(
           providerSessionIdFor({
             adapter: targetAdapter,
@@ -7503,6 +7524,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             }
           : {
               ...existingTargetProviderThread,
+              providerInstanceId: input.modelSelection.instanceId,
               providerSessionId: targetProviderSessionId,
               lastRunOrdinal: targetRun.ordinal,
               updatedAt: now,
@@ -8813,13 +8835,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? undefined
         : modelSelection.instanceId === queueProviderThread.providerInstanceId
           ? queueProviderThread
-          : rootProviderThreadsForProvider(projection, modelSelection.instanceId)[0];
+          : (yield* rootProviderThreadsForHistory(projection, modelSelection.instanceId))[0];
       const queuedAdapter = yield* providerAdapters
         .get(modelSelection.instanceId)
         .pipe(mapDispatchError(command));
       const selectedProviderSession =
         targetProviderThread?.providerSessionId === null ||
-        targetProviderThread?.providerSessionId === undefined
+        targetProviderThread?.providerSessionId === undefined ||
+        targetProviderThread.providerInstanceId !== modelSelection.instanceId
           ? undefined
           : projection.providerSessions.find(
               (candidate) => candidate.id === targetProviderThread.providerSessionId,
@@ -9729,10 +9752,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
     const targetProviderThread =
       isProviderSwitch && !canResumeAcrossInstances
-        ? rootProviderThreadsForProvider(projection, modelSelection.instanceId)[0]
+        ? (yield* rootProviderThreadsForHistory(projection, modelSelection.instanceId))[0]
         : activeProviderThread;
+    const resumingDifferentInstance =
+      targetProviderThread !== undefined &&
+      targetProviderThread.providerInstanceId !== modelSelection.instanceId;
     const providerSessionId =
-      (canResumeAcrossInstances ? undefined : targetProviderThread?.providerSessionId) ??
+      (canResumeAcrossInstances || resumingDifferentInstance
+        ? undefined
+        : targetProviderThread?.providerSessionId) ??
       (yield* mapDispatchError(command)(
         providerSessionIdFor({
           adapter,
@@ -9779,10 +9807,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const rolledBackRunIds = new Set(
       sourceRunsAfterFork.filter((run) => run.status === "rolled_back").map((run) => run.id),
     );
+    const hasLaterSameProviderRuns =
+      sourceProviderThread !== undefined &&
+      sourceRunsAfterFork.some(
+        (candidate) =>
+          candidate.providerThreadId === sourceProviderThread.id &&
+          candidate.status !== "rolled_back",
+      );
     const forkFromSpecificTurn =
       sourceProviderTurn === undefined
-        ? sourceRunsAfterFork.length > 0
-        : (sourceProjection?.providerTurns.some(
+        ? hasLaterSameProviderRuns
+        : hasLaterSameProviderRuns ||
+          (sourceProjection?.providerTurns.some(
             (turn) =>
               turn.providerThreadId === sourceProviderTurn.providerThreadId &&
               turn.ordinal > sourceProviderTurn.ordinal &&
@@ -9790,7 +9826,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 (attempt) =>
                   attempt.id === turn.runAttemptId && rolledBackRunIds.has(attempt.runId),
               ),
-          ) ?? false);
+          ) ??
+            false);
     // Agents can advertise native forks only when a session negotiates them.
     const forkCapabilities =
       sourceProjection?.providerSessions.find(
@@ -9819,6 +9856,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 sourceProviderThread?.nativeThreadRef?.strength === "strong" &&
                 !sourceSessionLostForkHistory,
               hasNativeTurnBoundary: sourceProviderTurn?.nativeTurnRef != null,
+              hasRealNativeTurnCursor: hasRealNativeTurnCursor(sourceProviderTurn?.nativeTurnRef),
               sourceRunStatus: sourceRun.status,
               fromSpecificTurn: forkFromSpecificTurn,
               sourceBusy: sourceRunsAfterFork.some(isActiveRun),

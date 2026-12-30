@@ -342,4 +342,42 @@ layer("CommandPolicyV2", (it) => {
         assert.equal(yield* decide(true), busyStrategy);
       }),
   );
+
+  it.effect.each(["failed", "interrupted", "cancelled"] as const)(
+    "native-forks a %s run at the provider thread head or with a real cursor, and falls back otherwise",
+    (sourceRunStatus) =>
+      Effect.gen(function* () {
+        const policy = yield* CommandPolicy.CommandPolicyV2;
+        const decide = (input: {
+          readonly fromSpecificTurn: boolean;
+          readonly hasRealNativeTurnCursor: boolean;
+        }) =>
+          policy.decideForkExecution({
+            commandId,
+            threadId,
+            providerInstanceId: ProviderInstanceId.make("claude-1"),
+            capabilities: ClaudeProviderCapabilitiesV2,
+            sameProvider: true,
+            hasStrongNativeSource: true,
+            hasNativeTurnBoundary: true,
+            hasRealNativeTurnCursor: input.hasRealNativeTurnCursor,
+            sourceRunStatus,
+            fromSpecificTurn: input.fromSpecificTurn,
+            sourceBusy: false,
+          });
+
+        assert.equal(
+          yield* decide({ fromSpecificTurn: false, hasRealNativeTurnCursor: false }),
+          "native_fork",
+        );
+        assert.equal(
+          yield* decide({ fromSpecificTurn: true, hasRealNativeTurnCursor: true }),
+          "native_fork",
+        );
+        assert.equal(
+          yield* decide({ fromSpecificTurn: true, hasRealNativeTurnCursor: false }),
+          "portable_context",
+        );
+      }),
+  );
 });
