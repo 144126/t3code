@@ -223,6 +223,7 @@
     "./threadFindBlockTags": "./src/threadFindBlockTags.ts",
     "./assistantInsights": "./src/assistantInsights.ts",
     "./hostRequest": "./src/hostRequest.ts",
+    "./subqReasoning": "./src/subqReasoning.ts",
     "./turnFoldReplies": "./src/turnFoldReplies.ts"
   },
   "dependencies": {

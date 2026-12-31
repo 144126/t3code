@@ -2421,6 +2421,91 @@ describe("PiAdapter", () => {
   );
 
   piTest(
+    "suppresses encrypted SubQ reasoning while keeping plain thoughts",
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openPi();
+      const turn = yield* thread.startTurn("Solve this");
+      yield* fake.takeRequest("prompt");
+      yield* fake.emitAll(
+        pi.promptAck(),
+        pi.agentStart,
+        pi.assistantStart,
+        {
+          type: "message_update",
+          assistantMessageEvent: { type: "thinking_start", contentIndex: 0 },
+        },
+        {
+          type: "message_update",
+          assistantMessageEvent: { type: "thinking_delta", contentIndex: 0, delta: "rt1." },
+        },
+        {
+          type: "message_update",
+          assistantMessageEvent: {
+            type: "thinking_delta",
+            contentIndex: 0,
+            delta: "1.ciphertext",
+          },
+        },
+        {
+          type: "message_update",
+          assistantMessageEvent: {
+            type: "thinking_end",
+            contentIndex: 0,
+            content: "rt1.1.ciphertext",
+          },
+        },
+        {
+          type: "message_update",
+          assistantMessageEvent: { type: "thinking_start", contentIndex: 1 },
+        },
+        {
+          type: "message_update",
+          assistantMessageEvent: {
+            type: "thinking_delta",
+            contentIndex: 1,
+            delta: "Visible thought.",
+          },
+        },
+        {
+          type: "message_update",
+          assistantMessageEvent: {
+            type: "thinking_end",
+            contentIndex: 1,
+            content: "Visible thought.",
+          },
+        },
+        {
+          type: "message_update",
+          assistantMessageEvent: { type: "text_end", contentIndex: 2, content: "Answer" },
+        },
+        {
+          type: "message_end",
+          message: {
+            role: "assistant",
+            content: [
+              { type: "thinking", thinking: "", redacted: true },
+              { type: "thinking", thinking: "Visible thought." },
+              { type: "text", text: "Answer" },
+            ],
+            stopReason: "stop",
+          },
+        },
+        pi.settled(),
+      );
+      const terminal = yield* turn.awaitTerminal();
+      assert.equal(terminal.status, "completed");
+      const reasoning = harness
+        .events()
+        .filter((e) => e.type === "turn_item.updated" && e.turnItem.type === "reasoning")
+        .map((e) =>
+          e.type === "turn_item.updated" && e.turnItem.type === "reasoning" ? e.turnItem.text : "",
+        );
+      assert.isTrue(reasoning.every((text) => !text.includes("rt1.")));
+      assert.isTrue(reasoning.includes("Visible thought."));
+    }),
+  );
+
+  piTest(
     "keeps a short sentence above the command it introduces",
     Effect.gen(function* () {
       const { fake, harness, thread } = yield* openPi();

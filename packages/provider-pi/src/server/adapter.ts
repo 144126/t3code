@@ -10,6 +10,7 @@ import {
 } from "@t3tools/shared/AgentScope";
 import { markdownCodeRanges } from "@t3tools/shared/markdownLinks";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
+import { classifySubqReasoning, isSubqEncryptedReasoning } from "@t3tools/shared/subqReasoning";
 import { commandDescription } from "@t3tools/shared/toolActivity";
 import { readToolOutputImage } from "@t3tools/shared/toolOutput";
 import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
@@ -288,6 +289,9 @@ interface PiStreamItemState {
   readonly nativeItemId: string;
   readonly kind: "assistant_message" | "reasoning";
   text: string;
+  /** Holds a possible encrypted SubQ trace until the stream shows whether it is ciphertext or plain text. */
+  reasoningBuffer: string;
+  encryptedReasoning: boolean;
   completed: boolean;
   flushScheduled: boolean;
   published: boolean;
@@ -1500,6 +1504,8 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           nativeItemId,
           kind,
           text: "",
+          reasoningBuffer: "",
+          encryptedReasoning: false,
           completed: false,
           flushScheduled: false,
           published: false,
@@ -1527,6 +1533,55 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           (item) => completeStreamItem(turn, item),
           { discard: true },
         );
+
+      // Hold back a possible SubQ encrypted trace until it is clear; plain thoughts stream normally.
+      const appendReasoningDelta = (turn: ActivePiTurn, item: PiStreamItemState, delta: string) =>
+        Effect.suspend(() => {
+          if (item.encryptedReasoning) return Effect.void;
+          if (item.text.length > 0) {
+            item.text += delta;
+            return scheduleStreamFlush(turn, item);
+          }
+          const combined = item.reasoningBuffer + delta;
+          const classification = classifySubqReasoning(combined);
+          if (classification === "encrypted") {
+            item.encryptedReasoning = true;
+            item.reasoningBuffer = "";
+            item.text = "";
+            return item.published ? emitStreamItem(turn, item, true) : Effect.void;
+          }
+          if (classification === "pending") {
+            item.reasoningBuffer = combined;
+            return Effect.void;
+          }
+          item.reasoningBuffer = "";
+          item.text += combined;
+          return scheduleStreamFlush(turn, item);
+        });
+
+      const reconcileReasoningItems = (turn: ActivePiTurn, message: unknown) => {
+        const content = recordField(message, "content");
+        if (!Array.isArray(content)) return;
+        for (const [contentIndex, block] of content.entries()) {
+          if (recordString(block, "type") !== "thinking") continue;
+          const item = turn.streamItems.get(streamItemId(turn, contentIndex));
+          if (item === undefined || item.kind !== "reasoning") continue;
+          const thinking = recordString(block, "thinking") ?? "";
+          if (recordField(block, "redacted") === true || isSubqEncryptedReasoning(thinking)) {
+            const changed =
+              item.encryptedReasoning || item.text.length > 0 || item.reasoningBuffer.length > 0;
+            item.encryptedReasoning = true;
+            item.reasoningBuffer = "";
+            item.text = "";
+            if (changed) item.completed = false;
+          } else if (thinking.length > 0 && !item.encryptedReasoning) {
+            const changed = item.text !== thinking;
+            item.reasoningBuffer = "";
+            item.text = thinking;
+            if (changed) item.completed = false;
+          }
+        }
+      };
 
       // Pi resends the whole output tail on every update; stored snapshots grow quadratically.
       const emitCommandOutputDelta = (turn: ActivePiTurn, toolCallId: string, result: unknown) =>
@@ -2701,25 +2756,48 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             if (deltaType === "text_start" || deltaType === "thinking_start") {
               // A provider that reconnects mid-block starts it again; its earlier text is abandoned.
               const restarted = turn.streamItems.get(streamItemId(turn, contentIndex));
-              if (restarted !== undefined && !restarted.completed) restarted.text = "";
+              if (restarted !== undefined && !restarted.completed) {
+                restarted.text = "";
+                if (restarted.kind === "reasoning") {
+                  restarted.reasoningBuffer = "";
+                  restarted.encryptedReasoning = false;
+                }
+              }
               return;
             }
-            if (deltaType === "text_delta" || deltaType === "thinking_delta") {
-              const item = yield* streamItemFor(
-                turn,
-                deltaType === "text_delta" ? "assistant_message" : "reasoning",
-                contentIndex,
-              );
+            if (deltaType === "thinking_delta") {
+              const item = yield* streamItemFor(turn, "reasoning", contentIndex);
+              yield* appendReasoningDelta(turn, item, recordString(delta, "delta") ?? "");
+              return;
+            }
+            if (deltaType === "text_delta") {
+              const item = yield* streamItemFor(turn, "assistant_message", contentIndex);
               item.text += recordString(delta, "delta") ?? "";
               yield* scheduleStreamFlush(turn, item);
               return;
             }
-            if (deltaType === "text_end" || deltaType === "thinking_end") {
-              const item = yield* streamItemFor(
-                turn,
-                deltaType === "text_end" ? "assistant_message" : "reasoning",
-                contentIndex,
-              );
+            if (deltaType === "thinking_end") {
+              const item = yield* streamItemFor(turn, "reasoning", contentIndex);
+              const content =
+                recordString(delta, "content") ?? recordString(delta, "thinking") ?? "";
+              if (
+                item.encryptedReasoning ||
+                classifySubqReasoning(content) === "encrypted" ||
+                isSubqEncryptedReasoning(content)
+              ) {
+                item.encryptedReasoning = true;
+                item.reasoningBuffer = "";
+                item.text = "";
+                yield* completeStreamItem(turn, item, "");
+                return;
+              }
+              const text = content.length > 0 ? content : item.reasoningBuffer;
+              item.reasoningBuffer = "";
+              yield* completeStreamItem(turn, item, text);
+              return;
+            }
+            if (deltaType === "text_end") {
+              const item = yield* streamItemFor(turn, "assistant_message", contentIndex);
               yield* completeStreamItem(
                 turn,
                 item,
@@ -2788,6 +2866,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             }
             if (turn === null) return;
             if (recordString(message, "role") !== "assistant") return;
+            reconcileReasoningItems(turn, message);
             yield* completeOpenStreamItems(turn);
             turn.streamToolBlocks.clear();
             const reportedProvider = recordString(message, "provider");
