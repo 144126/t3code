@@ -1406,7 +1406,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   <SendActionButton
                     size={usesLargeControls ? "large" : "regular"}
                     accessibilityLabel={sendBlockedReason ?? sendLabel}
-                    presentation={sendPresentation}
+                    presentation={
+                      isRecordingDictation
+                        ? { ...sendPresentation, icon: "checkmark" }
+                        : sendPresentation
+                    }
                     disabled={!canTapSend}
                     onSend={submitDraft}
                   />

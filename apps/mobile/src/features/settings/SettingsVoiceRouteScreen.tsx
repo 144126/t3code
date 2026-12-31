@@ -380,6 +380,7 @@ export function SettingsVoiceRouteScreen() {
             />
           </SettingsSection>
         ) : null}
+        <LiveCallSection />
         <SettingsSection>
           <ListRow
             icon="slider.horizontal.3"
@@ -501,7 +502,6 @@ export function SettingsVoiceAdvancedRouteScreen() {
             );
           })}
         </SettingsSection>
-        <LiveCallSection />
         <ReadAloudSection />
       </ScrollView>
     </SettingsScreen>
