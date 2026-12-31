@@ -113,14 +113,9 @@ const KINDS: Record<
   },
 };
 
-const UNAVAILABLE_EXPLANATION =
-  Platform.OS === "android"
-    ? msg(
-        "Dictation on this device needs Android 12 or later and Google speech services that support your language. Your keyboard’s voice typing is separate.",
-      )
-    : msg(
-        "Dictation on this device needs iOS 26 or later, a supported device, and a supported language. Your keyboard’s dictation is separate.",
-      );
+const UNAVAILABLE_EXPLANATION = msg(
+  "Dictation on this device needs iOS 26 or later, a supported device, and a supported language. Your keyboard’s dictation is separate.",
+);
 
 function saveDestination(id: EnvironmentId | null) {
   try {
@@ -297,7 +292,11 @@ export function SettingsVoiceRouteScreen() {
         <SettingsSection title={gt`Transcribe on`}>
           <ListChoiceRow
             label={gt`This device`}
-            description={gt`Audio stays on this device and is transcribed here.`}
+            description={
+              Platform.OS === "android"
+                ? gt`Peel turns your English speech into text on this phone. Audio never leaves it.`
+                : gt`Audio stays on this device and is transcribed here.`
+            }
             selected={!grant && !sheetEnvironment}
             onPress={() => {
               setCloudSheet(null);

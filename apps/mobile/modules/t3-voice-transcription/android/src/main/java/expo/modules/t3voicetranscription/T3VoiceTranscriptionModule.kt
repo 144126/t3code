@@ -1,13 +1,11 @@
 package expo.modules.t3voicetranscription
 
-import android.content.res.Resources
 import android.os.Build
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import expo.modules.kotlin.modules.ModuleDefinitionBuilder
-import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -17,6 +15,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -29,62 +28,25 @@ class T3VoiceTranscriptionModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("T3VoiceTranscription")
 
-    defineDecodeRecording()
-
-    AsyncFunction("checkAvailability").Coroutine<Boolean> {
-      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-        false
-      } else {
-        withContext(Dispatchers.IO) {
-          val context = requireNotNull(appContext.reactContext)
-          val locale = speechLocale(Resources.getSystem().configuration.locales[0])
-          isGoogleVoiceTranscriptionSupported { MlKitSpeechClient(context, locale, it) }
+    AsyncFunction("transcribe") { id: Int, uri: String, promise: Promise ->
+      runOperation(id, promise) {
+        val context = requireNotNull(appContext.reactContext)
+        withRecordedPcm(context, uri) { pcm ->
+          val audio = Channel<ByteArray>(1)
+          audio.trySend(pcm.readBytes())
+          audio.close()
+          PeelTranscriber(context).use { it.transcribe(audio) }
         }
       }
     }
 
-    AsyncFunction("prepare") { id: Int, promise: Promise ->
-      runOperation(id, promise, "preparation-failed") {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-          throw VoiceTranscriptionException(
-            "unavailable",
-            "Voice transcription requires Android 12 or later."
-          )
-        }
-        val context = requireNotNull(appContext.reactContext)
-        val locale = speechLocale(Resources.getSystem().configuration.locales[0])
-        val mode = prepareGoogleVoiceTranscription { MlKitSpeechClient(context, locale, it) }
-        mapOf("locale" to locale.toLanguageTag(), "mode" to mode)
-      }
-    }
-
-    AsyncFunction("transcribe") {
-        id: Int,
-        uri: String,
-        language: String,
-        mode: Int,
-        promise: Promise
-      ->
-      runOperation(id, promise, "transcription-failed") {
-        val context = requireNotNull(appContext.reactContext)
-        MlKitSpeechClient(context, Locale.forLanguageTag(language), mode).use { it.transcribe(uri) }
-      }
-    }
-
-    AsyncFunction("startLive") {
-        id: Int,
-        uri: String,
-        language: String,
-        mode: Int,
-        promise: Promise
-      ->
-      runOperation(id, promise, "transcription-failed") {
+    AsyncFunction("startLive") { id: Int, uri: String, promise: Promise ->
+      runOperation(id, promise) {
         val recorder = recorders.values.firstOrNull { it.uri == uri }
           ?: error("The voice recording is no longer available.")
         val context = requireNotNull(appContext.reactContext)
-        MlKitSpeechClient(context, Locale.forLanguageTag(language), mode).use {
-          recorder.transcribe(uri, it)
-        }
+        // Loads while the person is already talking; the recorder holds the audio meanwhile.
+        recorder.transcribe(uri) { PeelTranscriber(context) }
       }
     }
 
@@ -103,16 +65,6 @@ class T3VoiceTranscriptionModule : Module() {
     OnDestroy {
       recorders.values.toList().forEach { it.sharedObjectDidRelease() }
       scope.cancel()
-    }
-  }
-
-  private fun ModuleDefinitionBuilder.defineDecodeRecording() {
-    AsyncFunction("decodeRecording").Coroutine { uri: String ->
-      val context = requireNotNull(appContext.reactContext)
-      withContext(Dispatchers.IO) {
-        require(android.net.Uri.parse(uri).scheme == "file") { "Expected a local recording." }
-        withRecordedPcm(context, uri) { pcm -> pcm.readBytes() }
-      }
     }
   }
 
@@ -144,7 +96,6 @@ class T3VoiceTranscriptionModule : Module() {
   private fun runOperation(
     id: Int,
     promise: Promise,
-    errorCode: String,
     block: suspend () -> Any?
   ) {
     var result: Result<Any?>? = null
@@ -166,7 +117,7 @@ class T3VoiceTranscriptionModule : Module() {
       outcome.fold(
         onSuccess = { promise.resolve(it) },
         onFailure = { error ->
-          val code = voiceTranscriptionErrorCode(error, errorCode)
+          val code = voiceTranscriptionErrorCode(error, "transcription-failed")
           promise.reject(code, error.message, error)
         }
       )

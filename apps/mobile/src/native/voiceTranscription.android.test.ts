@@ -1,9 +1,8 @@
 import { expect, it, vi } from "vite-plus/test";
 
 const mocks = vi.hoisted(() => ({
-  checkAvailability: vi.fn<() => Promise<boolean>>(),
-  prepare: vi.fn<(id: number) => Promise<{ locale: string; mode: number }>>(),
-  transcribe: vi.fn<(id: number, uri: string, locale: string, mode: number) => Promise<string>>(),
+  transcribe: vi.fn<(id: number, uri: string) => Promise<string>>(),
+  startLive: vi.fn<(id: number, uri: string) => Promise<string>>(),
   cancel: vi.fn<(id: number) => Promise<void>>(),
   LiveVoiceRecorder: class {
     readonly uri = "file:///live.pcm";
@@ -19,7 +18,7 @@ vi.mock("react-native", () => ({
 }));
 
 vi.mock("expo", () => ({
-  requireOptionalNativeModule: () => ({ isAvailable: () => true, ...mocks }),
+  requireOptionalNativeModule: () => mocks,
 }));
 
 import {
@@ -29,36 +28,16 @@ import {
 
 import { getLocalVoiceTranscriber } from "./voiceTranscription.android";
 
-it.each([false, true])(
-  "waits for device support before offering a transcriber (%s)",
-  async (supported) => {
-    vi.resetAllMocks();
-    const probe = Promise.withResolvers<boolean>();
-    mocks.checkAvailability.mockReturnValue(probe.promise);
-    let settled = false;
-    const result = Promise.resolve(getLocalVoiceTranscriber()).then((transcriber) => {
-      settled = true;
-      return transcriber;
-    });
-    await Promise.resolve();
-    expect(settled).toBe(false);
-    probe.resolve(supported);
-    expect((await result) !== null).toBe(supported);
-  },
-);
-
 it.each([
-  ["preparation", "storage", /disk|storage|space/i],
-  ["transcription", "storage", /disk|storage|space/i],
-] as const)("preserves an actionable %s error: %s", async (phase, code, expected) => {
+  ["no-speech", /No speech was detected/],
+  ["incomplete-audio", /complete recording/],
+] as const)("keeps the draft and explains a failed recording: %s", async (code, expected) => {
   vi.resetAllMocks();
   resetVoiceInputGlobalsForTests();
-  mocks.checkAvailability.mockResolvedValue(true);
-  mocks.prepare.mockResolvedValue({ locale: "en-US", mode: 0 });
-  mocks.transcribe.mockResolvedValue("Complete transcript.");
   mocks.cancel.mockResolvedValue(undefined);
   const rejection = Object.assign(new Error("Native SDK failure"), { code });
-  (phase === "preparation" ? mocks.prepare : mocks.transcribe).mockRejectedValue(rejection);
+  mocks.startLive.mockRejectedValue(rejection);
+  mocks.transcribe.mockRejectedValue(rejection);
   const transcriber = await getLocalVoiceTranscriber();
   const commit = vi.fn();
   const draft = {
@@ -85,11 +64,20 @@ it.each([
     onStateChange: () => {},
   });
   await controller.start();
-  if (phase === "transcription") await controller.stop();
+  await controller.stop();
 
-  expect(controller.currentState).toMatchObject({ phase: "error", errorAction: "retry" });
+  expect(controller.currentState).toMatchObject({ phase: "error" });
   expect(commit).not.toHaveBeenCalled();
   expect(draft.text).toBe("Preserved draft.");
   expect(controller.currentState.error).toMatch(expected);
-  expect(prepareToRecordAsync).toHaveBeenCalledTimes(phase === "preparation" ? 0 : 1);
+  expect(prepareToRecordAsync).toHaveBeenCalledTimes(1);
+});
+
+it("hands a live recording to Peel and adds its text", async () => {
+  vi.resetAllMocks();
+  mocks.startLive.mockResolvedValue("Hey Peel.");
+  const signal = new AbortController().signal;
+  const prepared = await (await getLocalVoiceTranscriber())!.prepare({ signal });
+  await expect(prepared.start!("file:///live.pcm", { signal })).resolves.toBe("Hey Peel.");
+  expect(mocks.startLive).toHaveBeenCalledWith(expect.any(Number), "file:///live.pcm");
 });

@@ -1,3 +1,6 @@
+import java.security.DigestInputStream
+import java.security.MessageDigest
+
 apply plugin: 'com.android.library'
 apply plugin: 'org.jetbrains.kotlin.android'
 
@@ -11,14 +14,49 @@ android {
   defaultConfig {
     minSdkVersion rootProject.ext.minSdkVersion
     targetSdkVersion rootProject.ext.targetSdkVersion
+    consumerProguardFiles 'consumer-rules.pro'
+  }
+  sourceSets.main.assets.srcDirs += "$projectDir/downloads/assets"
+}
+
+// Peel Listen 1 and the engine that runs it are too big for git. Each file is pinned by its hash.
+def peel = 'https://huggingface.co/BananaPeelLabs/peel-listen-1/resolve/e0b0d515b74bdc63f7ca8dd63a95493038d35392/46mb'
+def speechFiles = [
+  'sherpa-onnx.aar': ['https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-static-link-onnxruntime-2.0.4.aar', '0a8a733aeec4da28f0a22375606ee1c7d8b9c7125babd707a9a0d4e3a3975087'],
+  'assets/peel/encoder.int8.onnx': ["$peel/encoder.int8.onnx", '94665f39ec3bd5b4d25e01e2054250539d0ec85cf265872dc2a5ae8f68b8c9cd'],
+  'assets/peel/decoder.int8.onnx': ["$peel/decoder.int8.onnx", 'f53683efaa6e639af378234700859c0d3066d7ed769ca6fab170282b6ed5215d'],
+  'assets/peel/joiner.int8.onnx': ["$peel/joiner.int8.onnx", 'da05c1ba57f9959ff00f2460be7afda188c166d40380ffa6e7901536310c46ae'],
+  'assets/peel/tokens.txt': ["$peel/tokens.txt", 'a238b7a0fa67aa6be998ca13dd129d69c50639970583e32232dd149e5448210a']
+]
+def downloads = file('downloads')
+def downloadSpeechFiles = tasks.register('downloadSpeechFiles') {
+  inputs.property('files', speechFiles)
+  outputs.dir(downloads)
+  doLast {
+    speechFiles.each { name, source ->
+      def target = new File(downloads, name)
+      def part = new File(downloads, "${name}.part")
+      part.parentFile.mkdirs()
+      def digest = MessageDigest.getInstance('SHA-256')
+      new DigestInputStream(new URL(source[0]).openStream(), digest).withStream { input ->
+        part.withOutputStream { it << input }
+      }
+      def hash = digest.digest().encodeHex().toString()
+      if (hash != source[1]) {
+        part.delete()
+        throw new GradleException("$name has hash $hash, expected ${source[1]}")
+      }
+      if (!part.renameTo(target)) throw new GradleException("Could not save $name")
+    }
   }
 }
+tasks.named('preBuild') { dependsOn(downloadSpeechFiles) }
 
 dependencies {
   implementation project(':expo-modules-core')
   implementation project(':expo-audio')
   implementation 'androidx.media3:media3-common:1.9.1'
-  implementation 'com.google.mlkit:genai-speech-recognition:1.0.0-alpha2'
+  implementation files('downloads/sherpa-onnx.aar') { builtBy downloadSpeechFiles }
   testImplementation 'junit:junit:4.13.2'
   testImplementation 'com.facebook.react:react-android'
   testImplementation 'org.robolectric:robolectric:4.16.1'

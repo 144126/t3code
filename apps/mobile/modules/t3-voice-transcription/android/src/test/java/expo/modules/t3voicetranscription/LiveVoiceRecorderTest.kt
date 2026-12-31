@@ -2,7 +2,6 @@ package expo.modules.t3voicetranscription
 
 import android.content.Context
 import android.media.AudioRecord
-import android.os.ParcelFileDescriptor
 import com.facebook.react.bridge.BridgeReactContext
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.ModulesProvider
@@ -25,6 +24,7 @@ import org.robolectric.util.ReflectionHelpers
 
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [31])
+@OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
 class LiveVoiceRecorderTest {
   private class Source(private val failStop: Boolean = false) : PcmCaptureSource {
     override val capacityBytes = 32000
@@ -62,23 +62,18 @@ class LiveVoiceRecorderTest {
     }
   }
 
-  @Test fun stoppingBeforeInferencePreservesQueuedAudioAndClosesUnusedPipes() = runTest {
+  @Test fun stoppingBeforeInferencePreservesQueuedAudioAndClosesUnusedQueues() = runTest {
     withAppContext { context, appContext ->
       for (phase in listOf("prepared", "recording", "draining", "prepared-failure")) {
         val started = phase == "recording" || phase == "draining"
         val source = Source(phase == "prepared-failure")
-        val pipe = PcmPipe.open()
-        val reader = ReflectionHelpers.getField<ParcelFileDescriptor.AutoCloseInputStream>(
-          pipe,
-          "reader"
-        )
+        val queue = PcmQueue()
         val file = File.createTempFile("recorder-stop-test-", ".pcm")
-        val capture = LivePcmCapture(source, file, pipe, testScheduler.timeSource)
+        val capture = LivePcmCapture(source, file, queue, testScheduler.timeSource)
         val recorder = LiveVoiceRecorder(context, appContext, this) {}
         ReflectionHelpers.setField(recorder, "capture", capture)
-        ReflectionHelpers.setField(recorder, "pipe", pipe)
+        ReflectionHelpers.setField(recorder, "audioQueue", queue)
         try {
-          assertTrue(reader.fd.valid())
           if (started) {
             capture.start(this, 300.0) {}
             source.reading.receive()
@@ -94,7 +89,10 @@ class LiveVoiceRecorderTest {
           } else {
             assertEquals(phase == "prepared-failure", runCatching { recorder.stop() }.isFailure)
           }
-          assertEquals(started, reader.fd.valid())
+          capture.takeIf { started }?.awaitFinished()
+          val kept = generateSequence { queue.chunks.tryReceive().getOrNull() }.sumOf { it.size }
+          assertEquals(if (started) 3202 else 0, kept)
+          assertTrue(queue.chunks.isClosedForReceive)
         } finally {
           capture.cancel()
           recorder.sharedObjectDidRelease()

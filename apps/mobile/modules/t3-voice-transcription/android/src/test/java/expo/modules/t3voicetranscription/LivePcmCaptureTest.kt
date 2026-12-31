@@ -1,14 +1,11 @@
 package expo.modules.t3voicetranscription
 
-import com.google.mlkit.genai.speechrecognition.SpeechRecognizerResponse
 import java.io.ByteArrayOutputStream
 import java.io.File
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -44,7 +41,6 @@ class LivePcmCaptureTest {
     val first = CompletableDeferred<Unit>()
     val writing = CompletableDeferred<Unit>()
     val ended = CompletableDeferred<Unit>()
-    var unread = false
 
     override suspend fun write(buffer: ByteArray, count: Int) {
       writing.complete(Unit)
@@ -56,8 +52,6 @@ class LivePcmCaptureTest {
     override fun finish() {
       ended.complete(Unit)
     }
-
-    override fun verifyConsumed() = requireCompleteAudio(!unread) { "Unread captured audio." }
 
     override fun close() = Unit
   }
@@ -84,60 +78,13 @@ class LivePcmCaptureTest {
       stopped.await()
       assertTrue(source.released)
       assertFalse(capture.isRecording)
-      val text = collectGoogleVoiceTranscript(
-        livePcmResponses(capture, output) {
-          flow {
-            output.ended.await()
-            emit(
-              SpeechRecognizerResponse.FinalTextResponse("Opening. Repeat. Repeat.", emptyList())
-            )
-            emit(SpeechRecognizerResponse.FinalTextResponse(" 中間。", emptyList()))
-            emit(SpeechRecognizerResponse.PartialTextResponse(" An unfinished ending"))
-            emit(SpeechRecognizerResponse.PartialTextResponse(" End."))
-            emit(SpeechRecognizerResponse.CompletedResponse)
-          }
-        }
-      )
-      assertEquals("Opening. Repeat. Repeat. 中間。 End.", text)
+      capture.awaitFinished()
+      assertTrue(output.ended.isCompleted)
       assertArrayEquals(first + tail, output.bytes.toByteArray())
       assertArrayEquals(first + tail, file.readBytes())
     } finally {
       capture.cancel()
       file.delete()
-    }
-  }
-
-  @Test fun rejectsIncompleteRecognitionAndUnreadCapturedAudio() = runTest {
-    for (failure in listOf("early", "unread", "timeout")) {
-      val early = failure == "early"
-      val source = Source()
-      val output = Output().apply { unread = failure == "unread" }
-      val file = File.createTempFile("live-capture-test-", ".pcm")
-      val capture = LivePcmCapture(source, file, output, testScheduler.timeSource)
-      try {
-        capture.start(this, if (early) 300.0 else 0.1) {}
-        source.chunks.send(ByteArray(3200))
-        val result = runCatching {
-          collectGoogleVoiceTranscript(
-            livePcmResponses(capture, output) {
-              flow {
-                if (!early) output.ended.await()
-                if (failure == "timeout") awaitCancellation()
-                emit(SpeechRecognizerResponse.FinalTextResponse("Incomplete.", emptyList()))
-                emit(SpeechRecognizerResponse.CompletedResponse)
-              }
-            }
-          )
-        }
-        assertEquals(
-          "incomplete-audio",
-          (result.exceptionOrNull() as VoiceTranscriptionException).code
-        )
-        assertTrue(source.released)
-      } finally {
-        capture.cancel()
-        file.delete()
-      }
     }
   }
 

@@ -31,7 +31,7 @@ internal class LiveVoiceRecorder(
   private val manager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
   private val route = RecordingInputRoute(manager)
   private var audio: AudioRecord? = null
-  private var pipe: PcmPipe? = null
+  private var audioQueue: PcmQueue? = null
   private var capture: LivePcmCapture? = null
   private var inputSelection: Job? = null
   private var inputCanceled = false
@@ -42,7 +42,7 @@ internal class LiveVoiceRecorder(
   fun prepare() {
     check(capture?.isRecording != true) { "Another voice recording is active." }
     capture?.abort()
-    pipe?.close()
+    audioQueue?.close()
     inputCanceled = false
     inferenceStarted = false
     val capacity = maxOf(
@@ -64,7 +64,7 @@ internal class LiveVoiceRecorder(
       .build()
     try {
       check(recorder.state == AudioRecord.STATE_INITIALIZED) { "The microphone could not prepare." }
-      val output = PcmPipe.open()
+      val output = PcmQueue()
       try {
         val file = File.createTempFile("dictation-live-", ".pcm", context.cacheDir)
         capture = LivePcmCapture(
@@ -101,7 +101,7 @@ internal class LiveVoiceRecorder(
           output
         )
         audio = recorder
-        pipe = output
+        audioQueue = output
       } catch (error: Throwable) {
         output.close()
         throw error
@@ -130,14 +130,14 @@ internal class LiveVoiceRecorder(
 
   suspend fun stop() {
     val recording = capture
-    val output = pipe
+    val output = audioQueue
     try {
       val selection = synchronized(this) { inputSelection }
       selection?.cancel()
       selection?.join()
       recording?.stop()
     } finally {
-      // Recognition can start after Stop and still needs the captured PCM pipe.
+      // Recognition can start after Stop and still needs the captured PCM queue.
       if (recording?.hasStarted != true) output?.close()
     }
   }
@@ -186,17 +186,24 @@ internal class LiveVoiceRecorder(
     inputSelection?.cancel()
   }
 
-  suspend fun transcribe(uri: String, client: MlKitSpeechClient): String {
+  suspend fun transcribe(uri: String, load: () -> PeelTranscriber): String {
     check(this.uri == uri && !inferenceStarted) { "The voice recording is no longer available." }
     inferenceStarted = true
-    return client.transcribeLive(requireNotNull(capture), requireNotNull(pipe))
+    val recording = requireNotNull(capture)
+    try {
+      val text = load().use { it.transcribe(requireNotNull(audioQueue).chunks) }
+      recording.awaitFinished()
+      return text
+    } finally {
+      recording.cancel()
+    }
   }
 
   override fun sharedObjectDidRelease() {
     super.sharedObjectDidRelease()
     cancelInputSelection()
     capture?.abort()
-    pipe?.close()
+    audioQueue?.close()
     onRelease(id)
   }
 }
