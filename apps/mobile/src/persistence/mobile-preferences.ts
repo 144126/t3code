@@ -128,6 +128,8 @@ const isThreadProject = Schema.is(ThreadProject);
 
 export interface Preferences {
   readonly readAloud?: ReadAloudSettings;
+  /** Shows the floating live call button on Android. Unset means off. */
+  readonly liveCallEnabled?: boolean;
   readonly navigationTabOrder?: readonly string[];
   readonly hiddenNavigationTabs?: readonly string[];
   /** Whether pull requests or issues last held the tab bar slot they share. */
@@ -243,6 +245,7 @@ const isPullRequestMergeMethod = Schema.is(PullRequestMergeMethod);
 function sanitizePreferences(parsed: Preferences): Preferences {
   const preferences: {
     readAloud?: ReadAloudSettings;
+    liveCallEnabled?: boolean;
     navigationTabOrder?: readonly string[];
     hiddenNavigationTabs?: readonly string[];
     sharedSlotTab?: "pullRequests" | "issues";
@@ -300,6 +303,8 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   } = {};
 
   if (isReadAloudSettings(parsed.readAloud)) preferences.readAloud = parsed.readAloud;
+  if (typeof parsed.liveCallEnabled === "boolean")
+    preferences.liveCallEnabled = parsed.liveCallEnabled;
 
   if (Array.isArray(parsed.hiddenNavigationTabs)) {
     preferences.hiddenNavigationTabs = parsed.hiddenNavigationTabs.filter(

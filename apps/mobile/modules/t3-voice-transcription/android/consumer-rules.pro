@@ -4,3 +4,4 @@
 -keep class expo.modules.t3voicetranscription.PhononNative { native <methods>; }
 -keep interface expo.modules.t3voicetranscription.PcmSink { *; }
 -keepclassmembers class * implements expo.modules.t3voicetranscription.PcmSink { boolean write(byte[]); }
+-keep class expo.modules.t3voicetranscription.SmartTurnNative { native <methods>; }

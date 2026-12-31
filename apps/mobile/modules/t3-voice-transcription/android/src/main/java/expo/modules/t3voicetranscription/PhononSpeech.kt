@@ -3,6 +3,7 @@ package expo.modules.t3voicetranscription
 import android.content.Context
 import android.os.Build
 import android.system.Os
+import android.util.Log
 import java.io.Closeable
 import java.io.File
 import java.io.IOException
@@ -165,6 +166,14 @@ internal class PhononSpeech private constructor(private val context: Context) {
       reading.finish(outcome.exceptionOrNull()?.let { it as? IOException ?: IOException(it) })
       rest()
     }
+  }
+
+  /** Speaks one line of a live call after the lines before it; [done] is called even if it fails. */
+  fun say(name: String, line: String, sink: PcmSink, done: () -> Unit) = voice.execute {
+    runCatching { PhononNative.speak(open(), name, line, sink) }
+      .onFailure { Log.w("T3Phonon", "Could not speak", it) }
+    done()
+    rest()
   }
 
   @Synchronized

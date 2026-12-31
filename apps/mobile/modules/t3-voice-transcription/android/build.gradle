@@ -16,6 +16,9 @@ android {
     targetSdkVersion rootProject.ext.targetSdkVersion
     consumerProguardFiles 'consumer-rules.pro'
   }
+  // A test build talks with this file on the phone (16 kHz, 16-bit) instead of the microphone.
+  buildFeatures.buildConfig true
+  defaultConfig.buildConfigField 'String', 'LIVE_TEST_AUDIO', "\"${findProperty('liveTestAudio') ?: ''}\""
   sourceSets.main.assets.srcDirs += "$projectDir/downloads/assets"
   sourceSets.main.jniLibs.srcDirs += "${layout.buildDirectory.get().asFile}/phonon"
 }
@@ -27,8 +30,12 @@ def peel = 'https://huggingface.co/BananaPeelLabs/peel-listen-1/resolve/e0b0d515
 def phononRevision = 'fb260bbbc18775db0b85c2b736fa03b855787e84'
 def phonon = "https://huggingface.co/gradium/phonon-13.3m-en/resolve/$phononRevision"
 def phononVoices = 'https://huggingface.co/gradium/phonon-voices/resolve/48cc4f312168a83651a71485b58640f09ad4bc36/voices'
+// Smart Turn hears whether someone has finished talking or only paused.
+def smartTurn = 'https://huggingface.co/pipecat-ai/smart-turn-v3/resolve/f766f81d3cfdf7737ac64aad813d91bbfd56bf93'
 def speechFiles = [
-  'sherpa-onnx.aar': ['https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-static-link-onnxruntime-2.0.4.aar', '0a8a733aeec4da28f0a22375606ee1c7d8b9c7125babd707a9a0d4e3a3975087'],
+  'sherpa-onnx.aar': ['https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-2.0.4.aar', '1a0408dd0b315e20c2f7a340476c56e5581e923f44e0dc38e9f7750640905efc'],
+  'assets/live/silero-vad.onnx': ['https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad_v5.onnx', '6b99cbfd39246b6706f98ec13c7c50c6b299181f2474fa05cbc8046acc274396'],
+  'assets/live/smart-turn.onnx': ["$smartTurn/smart-turn-v3.2-cpu.onnx", '2bb026316b14a660486a75b1733cd3fbab8c2fd0314dc9af7be49f8cca967e4f'],
   'assets/peel/encoder.int8.onnx': ["$peel/encoder.int8.onnx", '94665f39ec3bd5b4d25e01e2054250539d0ec85cf265872dc2a5ae8f68b8c9cd'],
   'assets/peel/decoder.int8.onnx': ["$peel/decoder.int8.onnx", 'f53683efaa6e639af378234700859c0d3066d7ed769ca6fab170282b6ed5215d'],
   'assets/peel/joiner.int8.onnx': ["$peel/joiner.int8.onnx", 'da05c1ba57f9959ff00f2460be7afda188c166d40380ffa6e7901536310c46ae'],
@@ -84,8 +91,16 @@ def downloadSpeechFiles = tasks.register('downloadSpeechFiles') {
     new File(downloads, 'assets/phonon/version').text = speechFiles.toString().digest('SHA-256').take(12)
   }
 }
+// Peel and Smart Turn share the engine in this library; its C and C++ copies are not used.
+def sherpa = tasks.register('sherpa', Zip) {
+  dependsOn(downloadSpeechFiles)
+  from { zipTree('downloads/sherpa-onnx.aar') }
+  exclude '**/libsherpa-onnx-c-api.so', '**/libsherpa-onnx-cxx-api.so'
+  archiveFileName = 'sherpa-onnx.aar'
+  destinationDirectory = layout.buildDirectory.dir('sherpa')
+}
 def buildPhonon = tasks.register('buildPhonon', Exec) {
-  inputs.files('phonon/Cargo.toml', 'phonon/Cargo.lock', 'phonon/build.sh', 'phonon/src/lib.rs')
+  inputs.files('phonon/Cargo.toml', 'phonon/Cargo.lock', 'phonon/build.sh', 'phonon/src/lib.rs', 'phonon/src/turn.rs')
   outputs.dir("${layout.buildDirectory.get().asFile}/phonon")
   environment 'ANDROID_NDK_HOME', android.ndkDirectory
   commandLine 'phonon/build.sh', "${layout.buildDirectory.get().asFile}/phonon"
@@ -96,10 +111,10 @@ dependencies {
   implementation project(':expo-modules-core')
   implementation project(':expo-audio')
   implementation 'androidx.media3:media3-common:1.9.1'
-  implementation files('downloads/sherpa-onnx.aar') { builtBy downloadSpeechFiles }
+  implementation 'com.facebook.react:react-android'
+  implementation files(sherpa)
   testImplementation 'junit:junit:4.13.2'
   testImplementation 'androidx.media3:media3-exoplayer:1.9.1'
-  testImplementation 'com.facebook.react:react-android'
   testImplementation 'org.robolectric:robolectric:4.16.1'
   testImplementation 'org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2'
 }

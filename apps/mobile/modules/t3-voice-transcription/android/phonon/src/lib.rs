@@ -1,7 +1,9 @@
-//! JNI bridge between `PhononSpeech.kt` and the Phonon speech engine.
+//! JNI bridge between `PhononSpeech.kt` and the Phonon speech engine, and `SmartTurn.kt` and its model.
+mod turn;
+
 use jni::JNIEnv;
-use jni::objects::{JClass, JObject, JString, JValue};
-use jni::sys::jlong;
+use jni::objects::{JByteArray, JClass, JFloatArray, JObject, JString, JValue};
+use jni::sys::{jfloat, jlong};
 use ptts::checkpoint::{Checkpoint, ResolveOptions};
 use ptts::preprocess::Lang;
 use ptts::synth::{DeviceKind, Quant, Session, SpeechOptions, Synth};
@@ -101,5 +103,46 @@ pub extern "system" fn Java_expo_modules_t3voicetranscription_PhononNative_close
 ) {
     if handle != 0 {
         drop(unsafe { Box::from_raw(handle as *mut Speaker) });
+    }
+}
+
+/// Loads Smart Turn from the bytes of its model.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_expo_modules_t3voicetranscription_SmartTurnNative_open(
+    mut env: JNIEnv,
+    _: JClass,
+    model: JByteArray,
+) -> jlong {
+    guard(&mut env, 0, |env| {
+        let model = env.convert_byte_array(&model).map_err(text)?;
+        let turn = turn::Turn::open("libonnxruntime.so", &model).map_err(text)?;
+        Ok(Box::into_raw(Box::new(turn)) as jlong)
+    })
+}
+
+/// How likely it is that the person in this 16 kHz audio has finished talking.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_expo_modules_t3voicetranscription_SmartTurnNative_finished(
+    mut env: JNIEnv,
+    _: JClass,
+    handle: jlong,
+    audio: JFloatArray,
+) -> jfloat {
+    guard(&mut env, 0.0, |env| {
+        let turn = unsafe { &mut *(handle as *mut turn::Turn) };
+        let mut samples = vec![0f32; env.get_array_length(&audio).map_err(text)? as usize];
+        env.get_float_array_region(&audio, 0, &mut samples).map_err(text)?;
+        turn.finished(&samples).map_err(text)
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_expo_modules_t3voicetranscription_SmartTurnNative_close(
+    _: JNIEnv,
+    _: JClass,
+    handle: jlong,
+) {
+    if handle != 0 {
+        drop(unsafe { Box::from_raw(handle as *mut turn::Turn) });
     }
 }

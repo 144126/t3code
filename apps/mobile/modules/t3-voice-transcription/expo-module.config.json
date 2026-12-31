@@ -7,7 +7,8 @@
   "android": {
     "modules": [
       "expo.modules.t3voicetranscription.T3VoiceTranscriptionModule",
-      "expo.modules.t3voicetranscription.T3PhononModule"
+      "expo.modules.t3voicetranscription.T3PhononModule",
+      "expo.modules.t3voicetranscription.T3LiveCallModule"
     ]
   }
 }

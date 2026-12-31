@@ -1,4 +1,4 @@
-# Phonon, the voice that reads replies on the phone.
+# Phonon, the voice that reads replies on the phone, and Smart Turn, which hears when someone has finished talking.
 [package]
 name = "t3phonon"
 version = "0.0.0"
@@ -11,6 +11,8 @@ crate-type = ["cdylib"]
 [dependencies]
 ptts = { version = "=0.10.2", features = ["hf"] }
 jni = "0.21"
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic"] }
+rustfft = "6"
 
 [profile.release]
 lto = "fat"

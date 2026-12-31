@@ -53,7 +53,7 @@ internal class PeelTranscriber(context: Context) : Closeable {
     return text
   }
 
-  private fun decode(samples: FloatArray): String {
+  fun decode(samples: FloatArray): String {
     val stream = recognizer.createStream()
     try {
       // The model needs at least one second.

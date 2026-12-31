@@ -42,9 +42,9 @@ it("is used when a local model has no environment to run on", () => {
 
 it("reads in the best voice until another is picked", () => {
   const picked = { ...DEFAULT_READ_ALOUD_SETTINGS, model: "", voice: "Reuben" };
-  expect(phononSpeech?.voice(DEFAULT_READ_ALOUD_SETTINGS)).toBe("Hadley");
+  expect(phononSpeech?.voice(DEFAULT_READ_ALOUD_SETTINGS)).toBe("Harper");
   expect(phononSpeech?.voice(picked)).toBe("Reuben");
-  expect(phononSpeech?.voice({ ...picked, voice: "gone" })).toBe("Hadley");
+  expect(phononSpeech?.voice({ ...picked, voice: "gone" })).toBe("Harper");
 });
 
 it("times words from the pauses in the sound and can seek to them", async () => {
@@ -57,7 +57,7 @@ it("times words from the pauses in the sound and can seek to them", async () => 
     new AbortController().signal,
     undefined,
   );
-  expect(native.start).toHaveBeenLastCalledWith(expect.any(String), ["A I works."], "Hadley");
+  expect(native.start).toHaveBeenLastCalledWith(expect.any(String), ["A I works."], "Harper");
   const timed = speech.timedWords(() => ({ seconds: 0, rate: 1, playing: false }), true);
   await vi.waitFor(() => expect(timed.secondsAt(0)).toBeCloseTo(0.5));
   expect(timed.secondsAt(3)).toBeGreaterThan(0.6);

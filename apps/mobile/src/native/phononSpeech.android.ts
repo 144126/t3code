@@ -29,10 +29,10 @@ type PhononModule = {
 const native = requireOptionalNativeModule<PhononModule>("T3Phonon");
 
 /**
- * Best first. Hadley scored highest of Phonon's 30 English voices for naturalness on coding replies
- * (UTMOS, December 2026), about level with Harper and Tilly.
+ * Best first. Harper, Hadley and Tilly scored about level, the highest of Phonon's 30 English
+ * voices, for naturalness on coding replies (UTMOS, December 2026). Harper is the owner's pick.
  */
-const VOICES = ["Hadley", "Harper", "Tilly", "Imogen", "Juniper", "Easton", "Sterling", "Reuben"];
+const VOICES = ["Harper", "Hadley", "Tilly", "Imogen", "Juniper", "Easton", "Sterling", "Reuben"];
 const LEVEL_SECONDS = READ_ALOUD_LEVEL_INTERVAL_MS / 1000;
 /** Quieter than this is the pause around a sentence, not its words. */
 const SILENCE = 0.05;
@@ -67,6 +67,7 @@ const speech = (module: PhononModule): PhononSpeech => {
   return {
     voices: VOICES.map((name) => ({ id: name, name })),
     voice,
+    lines: (text) => phononLines(text).map((line) => cleanPhononText(line.text)),
     prepare: (settings) => module.prepare(voice(settings)),
     start: async (text, settings, signal, from) => {
       const lines = phononLines(text, from);
