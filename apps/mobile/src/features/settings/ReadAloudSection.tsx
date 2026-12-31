@@ -41,6 +41,7 @@ import { OpenRouterSignIn } from "./OpenRouterSignIn";
 import { CatalogPicker } from "./CatalogPicker";
 import { runSpeech } from "../voice-input/voiceDestination";
 import { readAloudController } from "../read-aloud/playback";
+import { phononSpeech, usesPhononOnPhone } from "../../native/phononSpeech";
 import { useReadAloudSettings } from "../read-aloud/useReadAloudSettings";
 
 export function ReadAloudSection() {
@@ -103,6 +104,7 @@ export function ReadAloudSection() {
     void savePreferences({ readAloud: { ...settings, ...patch } });
   };
   const cloud = catalog.apiKeyProvider !== null;
+  const onPhone = usesPhononOnPhone(settings);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Read installed system voices from the native speech engine.
   useEffect(() => {
     let mounted = true;
@@ -205,8 +207,9 @@ export function ReadAloudSection() {
   };
   const installProgress =
     install?.downloaded === undefined ? 0 : Math.round((install.downloaded / install.size) * 100);
-  const voiceChoices =
-    settings.provider === "system"
+  const voiceChoices = onPhone
+    ? (phononSpeech?.voices ?? [])
+    : settings.provider === "system"
       ? voices.map((voice) => ({ id: voice.identifier, name: voice.name }))
       : (selectedModel?.voices ?? []).map((voice) => ({
           id: voice,
@@ -262,13 +265,15 @@ export function ReadAloudSection() {
         <ListActionRow
           label={gt`Speech provider`}
           detail={
-            settings.provider === "local"
-              ? (providerEnvironment?.label ?? gt`Unavailable environment`)
-              : settings.provider === "off"
-                ? gt({ context: "read aloud disabled" })`Off`
-                : settings.provider === "system"
-                  ? gt`System voices`
-                  : gt`${{ provider: READ_ALOUD_LABELS[settings.provider] }} via ${{ environment: providerEnvironment?.label ?? gt`unavailable environment` }}`
+            onPhone
+              ? gt`Phonon on this phone`
+              : settings.provider === "local"
+                ? (providerEnvironment?.label ?? gt`Unavailable environment`)
+                : settings.provider === "off"
+                  ? gt({ context: "read aloud disabled" })`Off`
+                  : settings.provider === "system"
+                    ? gt`System voices`
+                    : gt`${{ provider: READ_ALOUD_LABELS[settings.provider] }} via ${{ environment: providerEnvironment?.label ?? gt`unavailable environment` }}`
           }
           onPress={() => {
             setSheet("source");
@@ -285,11 +290,13 @@ export function ReadAloudSection() {
                   onPress={() => setSheet("model")}
                 />
               )}
-            {(settings.provider === "system" ||
+            {(onPhone ||
+              settings.provider === "system" ||
               (catalog.supportsVoiceSelection && catalog.models.length > 0)) && (
               <ListActionRow
                 label={gt({ context: "the speaker voice used to read text aloud" })`Voice`}
                 detail={
+                  (onPhone && phononSpeech?.voice(settings)) ||
                   voiceChoices.find((voice) => voice.id === settings.voice)?.name ||
                   settings.voice ||
                   gt({ context: "default voice" })`Default`
@@ -522,6 +529,21 @@ export function ReadAloudSection() {
                     />
                   ))}
                 </ListSection>
+                {phononSpeech && (
+                  <ListSection
+                    title={gt`On this phone`}
+                    footer={gt`Replies are read without leaving the phone. English only. Phonon by Gradium, for non-commercial use.`}
+                  >
+                    <ListChoiceRow
+                      label={gt`Phonon`}
+                      selected={onPhone}
+                      onPress={() => {
+                        change({ provider: "local", environmentId: null, model: "", voice: "" });
+                        setSheet(null);
+                      }}
+                    />
+                  </ListSection>
+                )}
                 {environments.length > 0 && (
                   <ListSection title={gt`On an environment`}>
                     {environments.map((environment) => (
@@ -621,12 +643,12 @@ export function ReadAloudSection() {
             ) : (
               <CatalogPicker
                 items={[
-                  { id: "", name: gt({ context: "default voice" })`Default` },
+                  ...(onPhone ? [] : [{ id: "", name: gt({ context: "default voice" })`Default` }]),
                   ...voiceChoices,
                 ]}
-                value={settings.voice}
+                value={(onPhone && phononSpeech?.voice(settings)) || settings.voice}
                 onChange={(voice) => {
-                  change({ voice: voice.id });
+                  change({ voice: voice.id, ...(onPhone ? { model: "" } : {}) });
                   setSheet(null);
                 }}
                 searchLabel={gt`Search voices`}

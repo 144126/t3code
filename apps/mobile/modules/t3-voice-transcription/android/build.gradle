@@ -17,28 +17,60 @@ android {
     consumerProguardFiles 'consumer-rules.pro'
   }
   sourceSets.main.assets.srcDirs += "$projectDir/downloads/assets"
+  sourceSets.main.jniLibs.srcDirs += "${layout.buildDirectory.get().asFile}/phonon"
 }
 
 // Peel Listen 1 and the engine that runs it are too big for git. Each file is pinned by its hash.
 def peel = 'https://huggingface.co/BananaPeelLabs/peel-listen-1/resolve/e0b0d515b74bdc63f7ca8dd63a95493038d35392/46mb'
+// Phonon 13M, the voice that reads replies. Gradium asks people to accept its licence first, so
+// HF_TOKEN must belong to a Hugging Face account that has.
+def phononRevision = 'fb260bbbc18775db0b85c2b736fa03b855787e84'
+def phonon = "https://huggingface.co/gradium/phonon-13.3m-en/resolve/$phononRevision"
+def phononVoices = 'https://huggingface.co/gradium/phonon-voices/resolve/48cc4f312168a83651a71485b58640f09ad4bc36/voices'
 def speechFiles = [
   'sherpa-onnx.aar': ['https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-static-link-onnxruntime-2.0.4.aar', '0a8a733aeec4da28f0a22375606ee1c7d8b9c7125babd707a9a0d4e3a3975087'],
   'assets/peel/encoder.int8.onnx': ["$peel/encoder.int8.onnx", '94665f39ec3bd5b4d25e01e2054250539d0ec85cf265872dc2a5ae8f68b8c9cd'],
   'assets/peel/decoder.int8.onnx': ["$peel/decoder.int8.onnx", 'f53683efaa6e639af378234700859c0d3066d7ed769ca6fab170282b6ed5215d'],
   'assets/peel/joiner.int8.onnx': ["$peel/joiner.int8.onnx", 'da05c1ba57f9959ff00f2460be7afda188c166d40380ffa6e7901536310c46ae'],
-  'assets/peel/tokens.txt': ["$peel/tokens.txt", 'a238b7a0fa67aa6be998ca13dd129d69c50639970583e32232dd149e5448210a']
+  'assets/peel/tokens.txt': ["$peel/tokens.txt", 'a238b7a0fa67aa6be998ca13dd129d69c50639970583e32232dd149e5448210a'],
+  'assets/phonon/config.json': ["$phonon/config.json", '1f40ced22dfee63a825b9a73b9c0c6bdd0c65088a1457383e662f860e6ee3698'],
+  'assets/phonon/tokenizer.json': ["$phonon/tokenizer.json", '6f96d721c7f5c279af1cc91e986015b67d65b92048dd508d2a441c3b564f2f0f'],
+  'assets/phonon/model.q8.gguf': ["$phonon/model.q8.gguf", '76451f2ac8c4657c77ecb6001ac8679e36fb1c3b443081edda525a59c9be0923'],
+  'assets/phonon/voices/Hadley.safetensors': ["$phononVoices/bXwrkHhURL1VFJdG.safetensors", 'a879938aa9a2df0a8220bdadef88137929f71e887bd91e7db205bd5fa11661d2'],
+  'assets/phonon/voices/Harper.safetensors': ["$phononVoices/4SZHfMpw-p46Ywgs.safetensors", '6b3da6e2d796a20c51af892c482bd6509fb88267a221aff83c870843dee2a123'],
+  'assets/phonon/voices/Tilly.safetensors': ["$phononVoices/4rdlkbxRv4m3UQTW.safetensors", '1825368996affd46d115dc77a8e3b0b07dbc375e86109f8e3db44897d842c079'],
+  'assets/phonon/voices/Imogen.safetensors': ["$phononVoices/gDT1nz7Ie36ZhL-C.safetensors", '1980ab3c35fa98a25b5f3b5e643fd852e14ca8a12a4a26b06aaf1abf2a8c68b1'],
+  'assets/phonon/voices/Juniper.safetensors': ["$phononVoices/NIWIOv5vTi5eRMj8.safetensors", '444378eb06b7c492b86e8fc7d13e4db1a3c0cf3e68891a960bf6f0a41a13ef35'],
+  'assets/phonon/voices/Easton.safetensors': ["$phononVoices/LMDIYE0Oa377Qh6Z.safetensors", '45c582673cb20edb04ddcca2b5a8865ddfb0a82599efadb269021e87d20fbdd4'],
+  'assets/phonon/voices/Sterling.safetensors': ["$phononVoices/6MFfc37kq0sBjBjy.safetensors", '0447c106505097813fd0101518973934e288341b187adbfb2d0bf9b4c9a0c02e'],
+  'assets/phonon/voices/Reuben.safetensors': ["$phononVoices/CF0NgaMwHMMrHZn0.safetensors", 'dc537478eaadc1a5257fcda2e3501ab81e14c111a5d95a5838f350db2afd0f1a']
 ]
 def downloads = file('downloads')
+def openSource = { String address ->
+  def connection = new URL(address).openConnection()
+  connection.connectTimeout = 30_000
+  connection.readTimeout = 30_000
+  def token = System.getenv('HF_TOKEN')
+  if (!token || !address.startsWith('https://huggingface.co/gradium/')) return connection.inputStream
+  connection.instanceFollowRedirects = false
+  connection.setRequestProperty('Authorization', "Bearer $token")
+  // The file itself is on another host, which must not get the token.
+  def next = connection.getHeaderField('Location')
+  if (!next) return connection.inputStream
+  next = new URL(connection.URL, next).toString()
+  return call(next)
+}
 def downloadSpeechFiles = tasks.register('downloadSpeechFiles') {
   inputs.property('files', speechFiles)
   outputs.dir(downloads)
   doLast {
     speechFiles.each { name, source ->
       def target = new File(downloads, name)
+      if (target.file && target.withInputStream { it.bytes.digest('SHA-256') } == source[1]) return
       def part = new File(downloads, "${name}.part")
       part.parentFile.mkdirs()
       def digest = MessageDigest.getInstance('SHA-256')
-      new DigestInputStream(new URL(source[0]).openStream(), digest).withStream { input ->
+      new DigestInputStream(openSource(source[0]), digest).withStream { input ->
         part.withOutputStream { it << input }
       }
       def hash = digest.digest().encodeHex().toString()
@@ -48,9 +80,17 @@ def downloadSpeechFiles = tasks.register('downloadSpeechFiles') {
       }
       if (!part.renameTo(target)) throw new GradleException("Could not save $name")
     }
+    // The app unpacks the voice again when this changes.
+    new File(downloads, 'assets/phonon/version').text = speechFiles.toString().digest('SHA-256').take(12)
   }
 }
-tasks.named('preBuild') { dependsOn(downloadSpeechFiles) }
+def buildPhonon = tasks.register('buildPhonon', Exec) {
+  inputs.files('phonon/Cargo.toml', 'phonon/Cargo.lock', 'phonon/build.sh', 'phonon/src/lib.rs')
+  outputs.dir("${layout.buildDirectory.get().asFile}/phonon")
+  environment 'ANDROID_NDK_HOME', android.ndkDirectory
+  commandLine 'phonon/build.sh', "${layout.buildDirectory.get().asFile}/phonon"
+}
+tasks.named('preBuild') { dependsOn(downloadSpeechFiles, buildPhonon) }
 
 dependencies {
   implementation project(':expo-modules-core')
@@ -58,6 +98,7 @@ dependencies {
   implementation 'androidx.media3:media3-common:1.9.1'
   implementation files('downloads/sherpa-onnx.aar') { builtBy downloadSpeechFiles }
   testImplementation 'junit:junit:4.13.2'
+  testImplementation 'androidx.media3:media3-exoplayer:1.9.1'
   testImplementation 'com.facebook.react:react-android'
   testImplementation 'org.robolectric:robolectric:4.16.1'
   testImplementation 'org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2'

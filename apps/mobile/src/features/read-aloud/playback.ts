@@ -20,6 +20,7 @@ import { mobilePreferencesAtom } from "../../state/preferences";
 import { environmentSession } from "../../state/session";
 import { createAudioPlaybackSession, disposeAudioPlayer } from "../../lib/audioSession";
 import { runSpeech } from "../voice-input/voiceDestination";
+import { phononSpeech, usesPhononOnPhone } from "../../native/phononSpeech";
 
 function pauseInBackground(settings: ReadAloudSettings) {
   const shouldPause = !settings.backgroundPlayback && AppState.currentState !== "active";
@@ -120,7 +121,10 @@ const connection = (environmentId: EnvironmentId) =>
   );
 const environmentReadAloud = createEnvironmentReadAloud({ connection, run: runSpeech });
 
-export const warmReadAloud = environmentReadAloud.warm;
+export const warmReadAloud = (settings: ReadAloudSettings) => {
+  if (usesPhononOnPhone(settings)) phononSpeech?.prepare(settings);
+  else environmentReadAloud.warm(settings);
+};
 
 /**
  * Words for the reply's formulas when replies render math, as screen readers say them. React Native
@@ -156,7 +160,10 @@ export const readAloudController = createReadAloudController(
         voice: voices.some((voice) => voice.identifier === settings.voice) ? settings.voice : "",
       });
     }
-    const speech = await environmentReadAloud.start(text, settings, signal, from);
+    const speech =
+      phononSpeech && usesPhononOnPhone(settings)
+        ? await phononSpeech.start(text, settings, signal, from)
+        : await environmentReadAloud.start(text, settings, signal, from);
     const player = createAudioPlayer(speech.url, { updateInterval: 500 });
     if (speech.rate(settings.speed) !== 1) player.setPlaybackRate(speech.rate(settings.speed));
     // Where in the speech the player's audio starts: Android opens it again to seek.

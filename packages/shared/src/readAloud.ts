@@ -588,6 +588,16 @@ export function readAloudSentenceStart(text: string, at: number) {
   return at - start > MAX_LEAD_IN ? at : start;
 }
 
+/** Fix common Phonon pronunciations while leaving already-expanded text untouched. */
+export function cleanPhononText(text: string): string {
+  return text
+    .replace(/\bOpenAI\b/gi, "Open A I")
+    .replace(/\bAI\b/g, "A I")
+    .replace(/\bLLM\b/g, "L L M")
+    .replace(/\bMT5\b/g, "MetaTrader 5")
+    .replace(/\bXAUUSD\b/g, "Gold");
+}
+
 export function splitReadAloudText(text: string, limit = 3500) {
   return splitReadAloudSpans(text, limit).map((span) => span.text);
 }

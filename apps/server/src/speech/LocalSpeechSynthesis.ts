@@ -13,6 +13,7 @@ import {
   audioCppRuntime,
   type AudioCppRuntime,
 } from "@t3tools/audio-cpp";
+import { cleanPhononText } from "@t3tools/shared/read-aloud";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -40,7 +41,6 @@ import {
   type LocalSynthesisModel,
 } from "./localSynthesisWorker.ts";
 import {
-  cleanPhononText,
   loadPhononSpeechModel,
   PHONON_MODELS,
   PHONON_SPEECH_MODEL_ID,

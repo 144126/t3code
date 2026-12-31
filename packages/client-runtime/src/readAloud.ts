@@ -95,7 +95,7 @@ function wordIndexAt(words: ReadonlyArray<SpeechSynthesisWord>, seconds: number)
 }
 
 /** Spreads the words of `text` over its audio by length, with longer pauses after punctuation. */
-function estimateWordTimings(text: string, durationSeconds: number): SpeechSynthesisWord[] {
+export function estimateWordTimings(text: string, durationSeconds: number): SpeechSynthesisWord[] {
   const matches = [...text.matchAll(/\S+/g)];
   const weights = matches.map(
     ([word]) =>

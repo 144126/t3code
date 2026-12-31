@@ -1,0 +1,19 @@
+# Phonon, the voice that reads replies on the phone.
+[package]
+name = "t3phonon"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+ptts = { version = "=0.10.2", features = ["hf"] }
+jni = "0.21"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+panic = "unwind" # a failed sentence must not take the app with it
+strip = "symbols"

@@ -132,16 +132,6 @@ export function phononModelReady(home: string): boolean {
   return phononPythonProblem(home) === null;
 }
 
-/** Fix common Phonon pronunciations while leaving already-expanded text untouched. */
-export function cleanPhononText(text: string): string {
-  return text
-    .replace(/\bOpenAI\b/gi, "Open A I")
-    .replace(/\bAI\b/g, "A I")
-    .replace(/\bLLM\b/g, "L L M")
-    .replace(/\bMT5\b/g, "MetaTrader 5")
-    .replace(/\bXAUUSD\b/g, "Gold");
-}
-
 let lamejsPromise: Promise<typeof import("@breezystack/lamejs")> | undefined;
 const loadLamejs = () =>
   (lamejsPromise ??= (async () => {
