@@ -1,3 +1,4 @@
+import { setBackgroundUse } from "@t3tools/client-runtime/connection";
 import { CommandId, EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
@@ -106,6 +107,8 @@ function voiceSettings() {
   );
 }
 
+const CALL_WORK = Symbol("live-call");
+
 /** One call in one thread: what is said goes in, and the replies to it are read out. */
 class Conversation {
   private readonly releases: Array<() => void> = [];
@@ -126,6 +129,15 @@ class Conversation {
     private ref: ScopedThreadRef | null,
     private readonly openThread: (ref: ScopedThreadRef) => void,
   ) {
+    // Without this the connection is closed soon after the user leaves the app.
+    setBackgroundUse(
+      CALL_WORK,
+      ref
+        ? [ref.environmentId]
+        : appAtomRegistry
+            .get(environmentProjects.projectsAtom)
+            .map(({ environmentId }) => environmentId),
+    );
     if (ref) {
       this.failed = this.failedRun(ref);
       this.follow(ref);
@@ -134,6 +146,7 @@ class Conversation {
 
   close() {
     this.closed = true;
+    setBackgroundUse(CALL_WORK, []);
     for (const release of this.releases) release();
   }
 
@@ -234,6 +247,7 @@ class Conversation {
       this.ref = created;
       this.introduced = true;
       if (this.closed) return;
+      setBackgroundUse(CALL_WORK, [created.environmentId]);
       this.follow(created);
       void this.native.setCallThread(threadKey(created));
       if (AppState.currentState === "active") this.openThread(created);
