@@ -1,5 +1,5 @@
 import { createTimedWords, estimateWordTimings } from "@t3tools/client-runtime/read-aloud";
-import type { ReadAloudSettings } from "@t3tools/contracts";
+import type { ReadAloudSettings } from "@t3tools/contracts/readAloud";
 import {
   cleanPhononText,
   READ_ALOUD_LEVEL_INTERVAL_MS,

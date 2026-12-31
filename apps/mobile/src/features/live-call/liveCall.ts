@@ -1,20 +1,15 @@
-import {
-  CommandId,
-  DEFAULT_PROVIDER_INTERACTION_MODE,
-  DEFAULT_READ_ALOUD_SETTINGS,
-  EnvironmentId,
-  MessageId,
-  ThreadId,
-  type OrchestrationV2ThreadProjection,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { CommandId, EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
+import { DEFAULT_PROVIDER_INTERACTION_MODE } from "@t3tools/contracts/providerPolicy";
+import { DEFAULT_READ_ALOUD_SETTINGS } from "@t3tools/contracts/readAloud";
 import { readAloudText } from "@t3tools/shared/read-aloud";
-import { AsyncResult, Atom } from "effect/reactivity";
-import { msg } from "gt-react-native";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import { getMessages, msg } from "gt-react-native";
 import { AppRegistry, AppState } from "react-native";
 
 import { wakeConnections } from "../../connection/call-wakeups";
-import { m } from "../../i18n/messages";
 import { makeQueuedMessageMetadata } from "../../lib/commandMetadata";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { liveCall } from "../../native/liveCall";
@@ -331,6 +326,7 @@ async function showButton(native: LiveCallModule) {
   // Android starts a microphone service only for an app that is on screen.
   if (AppState.currentState !== "active") return;
   sendThreads(native);
+  const m = await getMessages();
   await native.show({
     start: m(msg("Start live call")),
     end: m(msg("End live call")),

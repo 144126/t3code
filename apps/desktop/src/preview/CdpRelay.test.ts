@@ -256,6 +256,26 @@ describe("CDP relay extra sessions", () => {
     // Other events still reach a session while its frame is unacknowledged.
     relay.event("Page.loadEventFired", { timestamp: 1 }, undefined);
     expect(delivered().map(([session]) => session)).toEqual(["t3-preview-page", extra]);
+    // Playwright frees a detached session on the event, which Chromium sends once and first.
+    for (const id of [9, 10])
+      relay.receive(
+        JSON.stringify({
+          id,
+          method: "Target.detachFromTarget",
+          params: { sessionId: extra },
+          sessionId: browserSession,
+        }),
+      );
+    await settle();
+    expect(written).toEqual([
+      {
+        method: "Target.detachedFromTarget",
+        params: { sessionId: extra },
+        sessionId: browserSession,
+      },
+      { id: 9, result: {}, sessionId: browserSession },
+      { id: 10, result: {}, sessionId: browserSession },
+    ]);
   });
 });
 
@@ -427,6 +447,39 @@ describe("CDP relay reconnects", () => {
       "t3-preview-page",
       extraA.sessionId,
       extraB.sessionId,
+    ]);
+  });
+
+  it("sends a binding's calls only to the page sessions that added it", async () => {
+    const written: Array<Record<string, unknown>> = [];
+    const send = vi.fn(async () => ({}));
+    const relay = makeRelay(makeTarget(send), (raw) => written.push(JSON.parse(raw)));
+    relay.receive(JSON.stringify({ id: 1, method: "Target.setAutoAttach", params: {} }));
+    relay.receive(
+      JSON.stringify({
+        id: 2,
+        method: "Target.attachToTarget",
+        params: { targetId: "GUEST-TARGET" },
+      }),
+    );
+    await settle();
+    const extra = written.find((m) => m["id"] === 2)?.["result"] as { sessionId: string };
+    const addBinding = (id: number, name: string, sessionId: string) =>
+      relay.receive(
+        JSON.stringify({ id, method: "Runtime.addBinding", params: { name }, sessionId }),
+      );
+    addBinding(3, "pageBinding", "t3-preview-page");
+    addBinding(4, "extraBinding", extra.sessionId);
+    await settle();
+    written.length = 0;
+
+    relay.event("Runtime.bindingCalled", { name: "extraBinding", payload: "" }, "");
+    relay.event("Runtime.bindingCalled", { name: "pageBinding", payload: "" }, "");
+    relay.event("Runtime.bindingCalled", { name: "unknown", payload: "" }, "");
+
+    expect(written.map((m) => [(m["params"] as { name: string }).name, m["sessionId"]])).toEqual([
+      ["extraBinding", extra.sessionId],
+      ["pageBinding", "t3-preview-page"],
     ]);
   });
 });

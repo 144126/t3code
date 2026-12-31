@@ -1,5 +1,5 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { create } from "zustand";
 
 export type MediaPlaybackKind = "audio" | "video";
@@ -222,9 +222,7 @@ export const useMediaPlaybackStore = create<MediaPlaybackStoreState>()((set, get
     element.load();
   },
   update: (id, patch) =>
-    set((state) =>
-      state.active?.id === id ? { active: { ...state.active, ...patch } } : state,
-    ),
+    set((state) => (state.active?.id === id ? { active: { ...state.active, ...patch } } : state)),
   attachView: (key) => {
     set((state) => ({
       attachedViews: {

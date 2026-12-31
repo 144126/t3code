@@ -101,14 +101,14 @@ export function MediaPlaybackHost() {
       </div>
       {miniPlayerVisible && active ? (
         <section
-          aria-label={gt("Media player")}
+          aria-label={gt`Media player`}
           className="pointer-events-auto fixed bottom-4 left-1/2 z-50 flex w-[min(92vw,32rem)] -translate-x-1/2 flex-col gap-1 rounded-xl border border-border/70 bg-background/95 px-2 py-1.5 text-foreground shadow-lg backdrop-blur supports-[backdrop-filter]:bg-background/80"
         >
           <div className="flex min-w-0 items-center gap-1.5">
             <Button
               size="icon-xs"
               variant="ghost"
-              aria-label={active.playing ? gt("Pause") : gt("Play")}
+              aria-label={active.playing ? gt`Pause` : gt`Play`}
               onClick={() => useMediaPlaybackStore.getState().toggle()}
             >
               {active.playing ? <PauseIcon /> : <PlayIcon />}
@@ -135,7 +135,7 @@ export function MediaPlaybackHost() {
               <Button
                 size="icon-xs"
                 variant="ghost"
-                aria-label={videoExpanded ? gt("Collapse video") : gt("Expand video")}
+                aria-label={videoExpanded ? gt`Collapse video` : gt`Expand video`}
                 onClick={() => setVideoExpanded((expanded) => !expanded)}
               >
                 {videoExpanded ? <ChevronDownIcon /> : <ChevronUpIcon />}
@@ -144,7 +144,7 @@ export function MediaPlaybackHost() {
             <Button
               size="icon-xs"
               variant="ghost"
-              aria-label={gt("Close media player")}
+              aria-label={gt`Close media player`}
               onClick={() => useMediaPlaybackStore.getState().stop()}
             >
               <XIcon />
@@ -158,7 +158,7 @@ export function MediaPlaybackHost() {
               step={0.1}
               value={currentTime}
               disabled={duration <= 0}
-              aria-label={gt("Seek")}
+              aria-label={gt`Seek`}
               onChange={(event) =>
                 useMediaPlaybackStore.getState().seek(event.currentTarget.valueAsNumber)
               }

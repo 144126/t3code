@@ -26,7 +26,7 @@ export interface MediaHandoffDescriptor {
   readonly title: string;
   readonly src: string | null;
   /** Overrides the surrounding origin, for media whose path is not in context. */
-  readonly origin?: MediaPlaybackOrigin | null;
+  readonly origin?: MediaPlaybackOrigin | null | undefined;
 }
 
 /**

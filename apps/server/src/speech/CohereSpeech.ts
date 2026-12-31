@@ -1,11 +1,12 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off - the Cohere worker is a killable child process outside the Effect runtime.
+// oxlint-disable effecttsgo/node-builtin-import -- the Cohere worker is a killable child process outside the Effect runtime.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
-import type { SpeechStreamText } from "@t3tools/contracts";
+import type { SpeechStreamText } from "@t3tools/contracts/speech";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import { createSpeechAudio } from "./audio.ts";
+import type { NativeSpeechOptions } from "./native.ts";
 
 export const COHERE_SPEECH_MODEL_ID = "cohere-transcribe-2.0-nano";
 const COHERE_MODEL_FILE = "cohere-transcribe-2.0-nano_int8.litertlm";
@@ -83,9 +84,7 @@ export function coherePythonProblem(home: string): string | null {
       encoding: "utf8",
     },
   );
-  const stderr =
-    typeof result.stderr === "string" ? result.stderr : (result.stderr?.toString() ?? "");
-  const detail = (stderr || result.error?.message || "").trim().split("\n").at(-1);
+  const detail = (result.stderr || result.error?.message || "").trim().split("\n").at(-1);
   const problem =
     result.status === 0
       ? null
@@ -242,14 +241,16 @@ class CohereWorker {
     return request.promise;
   }
 
-  private serialized(run: () => Promise<string>): Promise<string> {
+  private serialized<T>(run: () => Promise<T>): Promise<T> {
     const next = this.queue.current.then(run);
     this.queue.current = next.catch(() => undefined);
     return next;
   }
 
   warm(): Promise<void> {
-    return this.serialized(() => this.text({ warm: true }));
+    return this.serialized(async () => {
+      await this.text({ warm: true });
+    });
   }
 
   transcribe(pcm: Float32Array): Promise<string> {
@@ -276,7 +277,11 @@ export type CohereSpeechModel = {
   readonly supportsLongForm: boolean;
   readonly supportsTranslation: boolean;
   readonly supportsVocabulary: boolean;
-  readonly begin: (options: unknown, filterSilence: boolean, vadPath?: string) => Promise<void>;
+  readonly begin: (
+    options: NativeSpeechOptions,
+    filterSilence: boolean,
+    vadPath?: string,
+  ) => Promise<void>;
   readonly feed: (
     pcm: Float32Array,
   ) => Promise<{ readonly revision: number; readonly text: SpeechStreamText | null }>;
@@ -284,7 +289,7 @@ export type CohereSpeechModel = {
   readonly reset: () => Promise<void>;
   readonly transcribe: (
     pcm: Float32Array,
-    options: unknown,
+    options: NativeSpeechOptions,
     filterSilence: boolean,
     vadPath?: string,
   ) => Promise<{ readonly text: string }>;
@@ -344,7 +349,9 @@ export async function loadCohereSpeechModel(input: {
     supportsLongForm: true,
     supportsTranslation: false,
     supportsVocabulary: false,
-    begin: async () => open(),
+    begin: async () => {
+      open();
+    },
     feed: async (pcm) => {
       if (!audio) throw new Error("Cohere speech stream is not ready.");
       audio.append(pcm);

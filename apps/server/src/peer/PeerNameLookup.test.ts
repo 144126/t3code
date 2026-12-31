@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The test serves a plain HTTP proxy.
+// oxlint-disable effecttsgo/node-builtin-import -- The test serves a plain HTTP proxy.
 import * as NodeHttp from "node:http";
 import type * as NodeNet from "node:net";
 
@@ -141,7 +141,11 @@ it("resolves names in a worker process, which is started again after it ends", a
   const resolver = PeerNameLookup.makeWorkerResolver({
     executable: process.execPath,
     isExecutable: false,
-    environment: process.env,
+    // A preload from the user's NODE_OPTIONS can print to the worker's stdout before its replies.
+    environment: {
+      ...process.env,
+      NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --import=data:text/javascript,console.log('preloaded')`,
+    },
     platform: "win32",
   });
   try {

@@ -1,4 +1,5 @@
-import { DEFAULT_READ_ALOUD_SETTINGS, EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { DEFAULT_READ_ALOUD_SETTINGS } from "@t3tools/contracts/readAloud";
 import { expect, it, vi } from "vite-plus/test";
 import { phononLines, phononSpeech, usesPhononOnPhone } from "./phononSpeech.android";
 
@@ -9,6 +10,7 @@ const native = vi.hoisted(() => ({
   progress: vi.fn(),
   stop: vi.fn(),
 }));
+// oxlint-disable-next-line t3code/no-mock-soup-in-tests -- Phonon is a native module that only exists on a phone.
 vi.mock("expo", () => ({ requireOptionalNativeModule: () => native }));
 
 const texts = (text: string, from?: number) => phononLines(text, from).map((line) => line.text);

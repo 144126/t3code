@@ -24,10 +24,11 @@ import { NATIVE_LIQUID_GLASS_SUPPORTED } from "../../native/native-glass";
 import { BrowserPreviewButton } from "../browser/browser-preview-button";
 import { DevicePreviewButton } from "../devices/device-preview-button";
 import type { FloatingStatusAction, FloatingWorkingStatus } from "./floating-working-status";
+import { SubagentStatusDot } from "./SubagentStatusDot";
 import { ShimmeringWorkContent } from "./thread-work-log";
 
-const CONTROL_HEIGHT = 38.5;
-const CONTROL_GAP = 8;
+const CONTROL_HEIGHT = 44;
+const CONTROL_GAP = 10;
 const COMPOSER_CAPSULE_INSET = 6;
 const GLASS_MERGE_SPACING = 12;
 const CONTROL_ENTERING = FadeIn.duration(180).reduceMotion(ReduceMotion.System);
@@ -168,6 +169,18 @@ export function FloatingWorkingControl(props: {
     hasAgents ||
     hasQueue ||
     (props.devicePreview !== null && props.browserPreview !== null);
+  const agentsShareCapsule =
+    hasStatus || extensionStatus !== null || actions.length > 0 || hasPreview || hasQueue;
+  const agentsText =
+    agents !== null && agents.liveCount > 0 && agentsShareCapsule
+      ? gt({ context: "number of agents working" })`${plural(
+          { count: agents.liveCount },
+          {
+            one: part`${{ count: agents.liveCount }} active`,
+            other: part`${{ count: agents.liveCount }} active`,
+          },
+        )}`
+      : agents?.label;
   const statusInteractive =
     props.status?.kind === "connection" ||
     props.status?.kind === "extension" ||
@@ -272,9 +285,13 @@ export function FloatingWorkingControl(props: {
           className="h-11 flex-row items-center gap-1.5 px-3 active:opacity-70"
         >
           {hasStatus || hasPreview ? <View className="absolute left-0 h-4 w-px bg-border" /> : null}
-          <SymbolView name="person.2" size={13} tintColorClassName="accent-foreground" />
+          {agents.liveCount > 0 ? (
+            <SubagentStatusDot tone="working" halo />
+          ) : (
+            <SymbolView name="person.2" size={13} tintColorClassName="accent-foreground" />
+          )}
           <Text className="font-t3-medium text-xs tabular-nums" numberOfLines={1}>
-            {agents.label}
+            {agentsText}
           </Text>
         </Pressable>
       ) : null}
@@ -371,7 +388,7 @@ export function FloatingWorkingControl(props: {
           >
             <ControlPill
               accessibilityLabel={gt`Scroll to end`}
-              className="h-11 w-11 border border-border bg-glass-fallback shadow-md shadow-black/10"
+              className="h-11 w-11 android:h-11 android:w-11 border border-border bg-glass-fallback shadow-md shadow-black/10"
               disabled={!props.showScrollToEnd}
               icon={{ ios: "chevron.down", android: "keyboard_arrow_down" }}
               onPress={props.onScrollToEnd}
@@ -390,7 +407,7 @@ export function FloatingWorkingControl(props: {
       ) : (
         <ControlPill
           accessibilityLabel={gt`Scroll to end`}
-          className="h-11 w-11 border border-border bg-glass-fallback shadow-md shadow-black/10"
+          className="h-11 w-11 android:h-11 android:w-11 border border-border bg-glass-fallback shadow-md shadow-black/10"
           icon={{ ios: "chevron.down", android: "keyboard_arrow_down" }}
           onPress={props.onScrollToEnd}
         />

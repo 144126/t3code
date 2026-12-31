@@ -1,5 +1,5 @@
 import type { createEnvironmentReadAloud } from "@t3tools/client-runtime/read-aloud";
-import type { ReadAloudSettings } from "@t3tools/contracts";
+import type { ReadAloudSettings } from "@t3tools/contracts/readAloud";
 
 /** Phonon on the phone itself, started and played like speech an environment makes. */
 export interface PhononSpeech {

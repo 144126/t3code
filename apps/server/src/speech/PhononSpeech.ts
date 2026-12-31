@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off - the Phonon worker is a killable child process outside the Effect runtime.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- the Phonon worker is a killable child process outside the Effect runtime.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
@@ -117,9 +117,7 @@ export function phononPythonProblem(home: string): string | null {
     timeout: 20_000,
     encoding: "utf8",
   });
-  const stderr =
-    typeof result.stderr === "string" ? result.stderr : (result.stderr?.toString() ?? "");
-  const detail = (stderr || result.error?.message || "").trim().split("\n").at(-1);
+  const detail = (result.stderr || result.error?.message || "").trim().split("\n").at(-1);
   const problem =
     result.status === 0
       ? null
@@ -333,9 +331,9 @@ export async function loadPhononSpeechModel(options: {
   let activeJob: ActiveJob | null = null;
   let nextId = 1;
 
-  const emitChunk = (job: ActiveJob, bytes: Int8Array) => {
+  const emitChunk = (job: ActiveJob, bytes: Uint8Array) => {
     if (bytes.length > 0 && !job.cancelled) {
-      job.onChunk(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.length));
+      job.onChunk(bytes);
     }
   };
 

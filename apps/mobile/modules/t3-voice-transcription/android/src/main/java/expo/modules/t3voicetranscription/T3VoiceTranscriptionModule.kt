@@ -16,6 +16,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -27,6 +28,8 @@ class T3VoiceTranscriptionModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("T3VoiceTranscription")
+
+    defineDecodeRecording()
 
     AsyncFunction("transcribe") { id: Int, uri: String, promise: Promise ->
       runOperation(id, promise) {
@@ -45,8 +48,12 @@ class T3VoiceTranscriptionModule : Module() {
         val recorder = recorders.values.firstOrNull { it.uri == uri }
           ?: error("The voice recording is no longer available.")
         val context = requireNotNull(appContext.reactContext)
-        // Loads while the person is already talking; the recorder holds the audio meanwhile.
-        recorder.transcribe(uri) { PeelTranscriber(context) }
+        recorder.transcribe(uri) { capture ->
+          // Loads while the person is already talking; the recording holds the audio meanwhile.
+          PeelTranscriber(context).use { peel ->
+            coroutineScope { peel.transcribe(capturedPcm(capture)) }
+          }
+        }
       }
     }
 
@@ -65,6 +72,16 @@ class T3VoiceTranscriptionModule : Module() {
     OnDestroy {
       recorders.values.toList().forEach { it.sharedObjectDidRelease() }
       scope.cancel()
+    }
+  }
+
+  private fun ModuleDefinitionBuilder.defineDecodeRecording() {
+    AsyncFunction("decodeRecording").Coroutine { uri: String ->
+      val context = requireNotNull(appContext.reactContext)
+      withContext(Dispatchers.IO) {
+        require(android.net.Uri.parse(uri).scheme == "file") { "Expected a local recording." }
+        withRecordedPcm(context, uri) { pcm -> pcm.readBytes() }
+      }
     }
   }
 
