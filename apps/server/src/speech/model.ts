@@ -1,6 +1,6 @@
 import type { EnvironmentSpeechModel } from "@t3tools/contracts/speech";
 import catalog from "./catalog.json" with { type: "json" };
-import { COHERE_SPEECH_MODEL_ID } from "./CohereSpeech.ts";
+import { PEEL_SPEECH_MODEL_ID } from "./PeelSpeech.ts";
 
 export type SpeechModel = {
   readonly id: string;
@@ -22,13 +22,13 @@ export type SpeechModel = {
   readonly superseded?: ReadonlyArray<Pick<SpeechModel, "size" | "sha256">>;
 };
 
-// Local LiteRT-LM model run by CohereSpeech; its files live outside T3 Code's download store.
-export const COHERE_SPEECH_MODEL: SpeechModel = {
-  id: COHERE_SPEECH_MODEL_ID,
+// Local ONNX transducer model run by PeelSpeech; its files live outside T3 Code's download store.
+export const PEEL_SPEECH_MODEL: SpeechModel = {
+  id: PEEL_SPEECH_MODEL_ID,
   revision: "local",
-  name: "Cohere Transcribe 2 Nano",
-  description: "Local Cohere Transcribe 2 Nano LiteRT-LM speech model",
-  filename: COHERE_SPEECH_MODEL_ID,
+  name: "Peel Listen 1",
+  description: "Local Peel Listen 1 English speech model",
+  filename: PEEL_SPEECH_MODEL_ID,
   size: 0,
   sha256: "",
   languages: ["en"],
@@ -63,10 +63,10 @@ export const SPEECH_MODELS: readonly SpeechModel[] = [
     const superseded = SUPERSEDED_FILES[model.id];
     return { ...model, accuracy: 0, speed: 0, ...(superseded ? { superseded } : {}) };
   }),
-  COHERE_SPEECH_MODEL,
+  PEEL_SPEECH_MODEL,
 ];
 
-export const DEFAULT_SPEECH_MODEL_ID = COHERE_SPEECH_MODEL_ID;
+export const DEFAULT_SPEECH_MODEL_ID = PEEL_SPEECH_MODEL_ID;
 export const getSpeechModel = (modelId: string): SpeechModel | undefined =>
   SPEECH_MODELS.find((model) => model.id === modelId);
 

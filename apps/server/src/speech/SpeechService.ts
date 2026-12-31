@@ -35,15 +35,16 @@ import {
 import * as SpeechCleanupTagger from "./cleanup/CleanupTagger.ts";
 import { removeSpeechFillerWords } from "./fillerWords.ts";
 import {
-  cohereModelDirectory,
-  cohereModelReady,
-  cohereModelSize,
-  coherePythonProblem,
-  isCohereSpeechModel,
-  loadCohereSpeechModel,
-  resolveCoherePython,
-  type CohereSpeechModel,
-} from "./CohereSpeech.ts";
+  isPeelSpeechModel,
+  loadPeelSpeechModel,
+  peelModelBytes,
+  peelModelDirectory,
+  peelModelReady,
+  peelModelSizeVariant,
+  peelPythonProblem,
+  resolvePeelPython,
+  type PeelSpeechModel,
+} from "./PeelSpeech.ts";
 import {
   DEFAULT_SPEECH_MODEL_ID,
   effectiveSpeechLanguage,
@@ -164,7 +165,7 @@ const isSpeechError = Schema.is(
   ]),
 );
 
-type LoadedModel = Awaited<ReturnType<typeof loadNativeSpeechModel>> | CohereSpeechModel;
+type LoadedModel = Awaited<ReturnType<typeof loadNativeSpeechModel>> | PeelSpeechModel;
 type SpeechModels = { readonly models: ReadonlyArray<EnvironmentSpeechModel> };
 
 export type SpeechStream = {
@@ -255,10 +256,12 @@ const make = Effect.gen(function* () {
   const unsupportedReason = isSpeechPlatformSupported(platform, architecture, libc)
     ? null
     : `voice transcription is not available on ${platform}-${architecture}`;
-  const cohereDirectory = cohereModelDirectory(home);
-  const coherePython = resolveCoherePython(home);
-  const cohereUnavailableReason = () =>
-    `Cohere Transcribe 2 Nano is not installed at ${cohereDirectory}. Put cohere-transcribe-2.0-nano_int8.litertlm there to use it.`;
+  const peelDirectory = peelModelDirectory(home);
+  const peelSize = peelModelSizeVariant();
+  const peelUnavailableReason = () =>
+    `Peel Listen 1 (${peelSize}) is not installed at ${peelDirectory}. Put the Peel model files there or set T3_PEEL_MODEL_DIR.`;
+  const peelAvailable = () =>
+    peelModelReady(peelDirectory, peelSize) && peelPythonProblem(home) === null;
 
   let model: LoadedModel | undefined;
   let loadedModelId: string | undefined;
@@ -389,10 +392,10 @@ const make = Effect.gen(function* () {
   const downloadFiber = Effect.fn("SpeechService.downloadFiber")(function* (modelId: string) {
     const definition = getSpeechModel(modelId);
     if (!definition) return yield* new SpeechModelNotFoundError({ modelId });
-    if (isCohereSpeechModel(definition))
+    if (isPeelSpeechModel(definition))
       return yield* new SpeechOperationError({
         operation: "model download",
-        cause: new Error(cohereUnavailableReason()),
+        cause: new Error(peelUnavailableReason()),
       });
     if (closing || (downloading ? downloading.modelId !== modelId : activeOperation))
       return yield* new SpeechBusyError({ operation: "model download" });
@@ -439,14 +442,14 @@ const make = Effect.gen(function* () {
   });
 
   const installedModelPath = (definition: SpeechModel) =>
-    isCohereSpeechModel(definition)
+    isPeelSpeechModel(definition)
       ? Effect.suspend(() =>
-          cohereModelReady(cohereDirectory)
-            ? Effect.succeed(cohereDirectory)
+          peelModelReady(peelDirectory, peelSize)
+            ? Effect.succeed(peelDirectory)
             : Effect.fail(
                 new SpeechOperationError({
                   operation: "model preparation",
-                  cause: new Error(cohereUnavailableReason()),
+                  cause: new Error(peelUnavailableReason()),
                 }),
               ),
         )
@@ -465,7 +468,7 @@ const make = Effect.gen(function* () {
     vadPath?: string,
     prewarmTimeout?: SpeechModelUnloadTimeout,
   ) => {
-    const cohere = isCohereSpeechModel(definition);
+    const peel = isPeelSpeechModel(definition);
     const acceleration =
       requestedAcceleration === "auto" && autoCpuModel === definition.id
         ? "cpu"
@@ -482,11 +485,7 @@ const make = Effect.gen(function* () {
     // A prewarm may be loading another model or acceleration; wait for it, then check again.
     for (let pending = loading; pending; pending = loading) await pending.catch(() => undefined);
     signal.throwIfAborted();
-    if (
-      model &&
-      loadedModelId === definition.id &&
-      (cohere || loadedAcceleration === acceleration)
-    ) {
+    if (model && loadedModelId === definition.id && (peel || loadedAcceleration === acceleration)) {
       scheduleAfterLoad();
       return model;
     }
@@ -497,8 +496,13 @@ const make = Effect.gen(function* () {
     const pending = disposeModel()
       .then((): Promise<LoadedModel> => {
         signal.throwIfAborted();
-        if (cohere)
-          return loadCohereSpeechModel({ modelDirectory: cohereDirectory, python: coherePython });
+        if (peel)
+          return loadPeelSpeechModel({
+            modelDirectory: peelDirectory,
+            python: resolvePeelPython(home),
+            size: peelSize,
+            signal,
+          });
         return nativeRuntime.loadNativeSpeechModel(
           modelPath,
           signal,
@@ -515,7 +519,7 @@ const make = Effect.gen(function* () {
         }
         model = loaded;
         loadedModelId = definition.id;
-        loadedAcceleration = cohere ? "cpu" : acceleration;
+        loadedAcceleration = peel ? "cpu" : acceleration;
         scheduleAfterLoad();
         return loaded;
       });
@@ -595,17 +599,17 @@ const make = Effect.gen(function* () {
   ): Effect.fn.Return<EnvironmentSpeechStatus> {
     if (unsupportedReason) return { supported: false, reason: unsupportedReason };
     const definition = selectedModel(settings);
-    const cohere = isCohereSpeechModel(definition);
-    if (cohere) {
-      if (!cohereModelReady(cohereDirectory))
-        return { supported: false, reason: cohereUnavailableReason() };
-      const pythonProblem = coherePythonProblem(home);
+    const peel = isPeelSpeechModel(definition);
+    if (peel) {
+      if (!peelModelReady(peelDirectory, peelSize))
+        return { supported: false, reason: peelUnavailableReason() };
+      const pythonProblem = peelPythonProblem(home);
       if (pythonProblem) return { supported: false, reason: pythonProblem };
     }
-    const ready = cohere ? true : yield* store.isReady(definition);
-    const gpuDevices = cohere ? [] : yield* discoverGpuDevices.pipe(Effect.orElseSucceed(() => []));
+    const ready = peel ? true : yield* store.isReady(definition);
+    const gpuDevices = peel ? [] : yield* discoverGpuDevices.pipe(Effect.orElseSucceed(() => []));
     const autoUsesCpu =
-      cohere ||
+      peel ||
       gpuDevices.length === 0 ||
       autoCpuModel === definition.id ||
       (loadedModelId === definition.id &&
@@ -616,10 +620,10 @@ const make = Effect.gen(function* () {
       state: activeTranscriptions > 0 ? "transcribing" : ready ? "ready" : "missing-model",
       modelId: definition.id,
       model: definition.name,
-      size: cohere ? cohereModelSize(cohereDirectory) : definition.size,
+      size: peel ? peelModelBytes(peelDirectory, peelSize) : definition.size,
       supportsStreaming: definition.supportsStreaming,
       supportsBufferedStreaming: true,
-      supportsModelLinking: !cohere,
+      supportsModelLinking: !peel,
       supportsStreamPcm16: true,
       supportsConcurrentPreparation: true,
       supportsTranslation: definition.supportsTranslation,
@@ -627,7 +631,7 @@ const make = Effect.gen(function* () {
       supportsLanguageDetection: definition.supportsLanguageDetection,
       acceleration: settings.speechAcceleration,
       benchmarkTier:
-        cohere ||
+        peel ||
         settings.speechAcceleration === "cpu" ||
         (settings.speechAcceleration === "auto" && autoUsesCpu)
           ? "cpu"
@@ -646,13 +650,13 @@ const make = Effect.gen(function* () {
     const models = yield* Effect.forEach(
       SPEECH_MODELS,
       (definition) => {
-        if (isCohereSpeechModel(definition)) {
-          const ready = cohereModelReady(cohereDirectory);
+        if (isPeelSpeechModel(definition)) {
+          const ready = peelAvailable();
           return Effect.sync((): EnvironmentSpeechModel => ({
             id: definition.id,
             name: definition.name,
             description: definition.description,
-            size: cohereModelSize(cohereDirectory),
+            size: peelModelBytes(peelDirectory, peelSize),
             languages: definition.languages,
             accuracy: definition.accuracy,
             speed: definition.speed,
@@ -843,7 +847,7 @@ const make = Effect.gen(function* () {
                 ),
               catch: (cause) => speechError("model preparation", cause),
             });
-            const vadPath = isCohereSpeechModel(definition)
+            const vadPath = isPeelSpeechModel(definition)
               ? undefined
               : yield* silenceModelPath(loaded, options, false);
             const customWords = normalizeSpeechCustomWords(options.speechCustomWords).terms;
@@ -992,7 +996,7 @@ const make = Effect.gen(function* () {
       loadModel(modelPath, definition, signal, settings.speechAcceleration, installedVadPath),
     );
     loaded = streamModel;
-    const vadPath = isCohereSpeechModel(definition)
+    const vadPath = isPeelSpeechModel(definition)
       ? undefined
       : yield* silenceModelPath(streamModel, options, streamModel.supportsStreaming);
     let translateToEnglish = false;
@@ -1203,9 +1207,7 @@ const make = Effect.gen(function* () {
           const definition = getSpeechModel(modelId);
           const ready =
             definition &&
-            (isCohereSpeechModel(definition)
-              ? cohereModelReady(cohereDirectory)
-              : yield* store.isReady(definition));
+            (isPeelSpeechModel(definition) ? peelAvailable() : yield* store.isReady(definition));
           if (!definition || !ready) return yield* new SpeechModelNotFoundError({ modelId });
           yield* attempt("model selection", unloadModel);
           yield* writeSettings("model selection", { speechModelId: modelId });
@@ -1227,11 +1229,11 @@ const make = Effect.gen(function* () {
           const settings = yield* readSettings("model removal");
           const definition = getSpeechModel(modelId);
           if (!definition) return yield* new SpeechModelNotFoundError({ modelId });
-          if (isCohereSpeechModel(definition))
+          if (isPeelSpeechModel(definition))
             return yield* new SpeechOperationError({
               operation: "model removal",
               cause: new Error(
-                `Cohere Transcribe 2 Nano is shared with this machine's voice setup at ${cohereDirectory} and is not removed by T3 Code.`,
+                `Peel Listen 1 is shared with this machine's voice setup at ${peelDirectory} and is not removed by T3 Code.`,
               ),
             });
           yield* attempt("model removal", async () => {
@@ -1245,8 +1247,8 @@ const make = Effect.gen(function* () {
           const candidates = yield* Effect.forEach(
             SPEECH_MODELS.filter((candidate) => candidate.id !== modelId),
             (candidate) =>
-              (isCohereSpeechModel(candidate)
-                ? Effect.succeed(cohereModelReady(cohereDirectory))
+              (isPeelSpeechModel(candidate)
+                ? Effect.succeed(peelAvailable())
                 : store.isReady(candidate)
               ).pipe(Effect.map((ready) => ({ candidate, ready }))),
             { concurrency: "unbounded" },
@@ -1268,8 +1270,8 @@ const make = Effect.gen(function* () {
       const first = linked[0]?.id;
       if (first === undefined) return yield* new SpeechModelUnmatchedError({ source });
       const selected = selectedModel(settings);
-      const selectedReady = isCohereSpeechModel(selected)
-        ? cohereModelReady(cohereDirectory)
+      const selectedReady = isPeelSpeechModel(selected)
+        ? peelAvailable()
         : yield* store.isReady(selected);
       if (!selectedReady) yield* writeSettings("model linking", { speechModelId: first });
       return yield* modelsEffect;

@@ -1596,9 +1596,7 @@ export const ServerSettings = Schema.Struct({
       Effect.succeed({ openai: "", xai: "", openrouter: "", elevenlabs: "" }),
     ),
   ),
-  speechModelId: Schema.String.pipe(
-    Schema.withDecodingDefault(Effect.succeed("cohere-transcribe-2.0-nano")),
-  ),
+  speechModelId: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed("peel-listen-1"))),
   speechAcceleration: SpeechAcceleration.pipe(Schema.withDecodingDefault(Effect.succeed("auto"))),
   speechModelUnloadTimeout: SpeechModelUnloadTimeout.pipe(
     Schema.withDecodingDefault(Effect.succeed("min_15")),
