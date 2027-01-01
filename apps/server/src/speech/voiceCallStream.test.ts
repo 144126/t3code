@@ -125,7 +125,7 @@ it.live("streams mic turns to transcripts and streams raw PCM for spoken clauses
         JSON.stringify({
           type: "start",
           options: DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-          tts: { model: "phonon-4.5m-en-9voices", voice: "Tilly", speed: 1.5, language: "en" },
+          tts: { model: "phonon-13.3m-en", voice: "Harper", speed: 1.5, language: "en" },
         }),
       );
 

@@ -8,6 +8,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   loadPhononSpeechModel,
   PHONON_DEFAULT_MODEL,
+  PHONON_DEFAULT_VOICE,
   PHONON_MODELS,
   PHONON_SPEECH_MODEL_ID,
   resolvePhononModel,
@@ -45,11 +46,13 @@ for raw in sys.stdin:
 }
 
 describe("PhononSpeech", () => {
-  it("uses Phonon 13.3M as the default model", () => {
+  it("uses Phonon 13.3M with Harper as the default model and voice", () => {
     expect(PHONON_SPEECH_MODEL_ID).toBe("phonon-13.3m-en");
+    expect(PHONON_DEFAULT_VOICE).toBe("Harper");
     expect(PHONON_DEFAULT_MODEL.hfModel).toBe("hf://gradium/phonon-13.3m-en");
     expect(resolvePhononModel(PHONON_SPEECH_MODEL_ID)).toMatchObject({
       name: "Phonon 13.3M",
+      defaultVoice: "Harper",
       recommended: true,
     });
   });
@@ -69,7 +72,7 @@ describe("PhononSpeech", () => {
         await model.stream(
           {
             lines: [{ start: 0, end: 5, text: "Hello" }],
-            voice: "Tilly",
+            voice: "Harper",
           },
           (bytes) => chunks.push(bytes),
           (samples) => pcm.push(samples),

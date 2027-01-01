@@ -55,7 +55,7 @@ export const DEFAULT_READ_ALOUD_SETTINGS: ReadAloudSettings = {
   provider: "local",
   environmentId: null,
   model: "phonon-13.3m-en",
-  voice: "Juniper",
+  voice: "Harper",
   speed: 1,
   language: "auto",
   skipCodeBlocks: true,

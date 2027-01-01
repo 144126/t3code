@@ -11,7 +11,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { ENCODE_SLICE_SAMPLES, mp3Kbps, pcm16Mono, peakLimiter } from "./synthesisAudio.ts";
 
 export const PHONON_SPEECH_MODEL_ID = "phonon-13.3m-en";
-export const PHONON_DEFAULT_VOICE = "Juniper";
+export const PHONON_DEFAULT_VOICE = "Harper";
 export const PHONON_VOICES = [
   "Tilly",
   "Reuben",
@@ -67,7 +67,7 @@ export const PHONON_MODELS: ReadonlyArray<PhononModelSpec> = [
     hfModel: "hf://gradium/phonon-4.5m-en-9voices",
     name: "Phonon 4.5M",
     description: "Smallest, lowest-memory local English speech (11.5 MB q8, 9 built-in voices).",
-    defaultVoice: "Tilly",
+    defaultVoice: "Harper",
     voices: PHONON_VOICES,
   },
   {
@@ -75,7 +75,7 @@ export const PHONON_MODELS: ReadonlyArray<PhononModelSpec> = [
     hfModel: "hf://gradium/phonon-6.8m-en",
     name: "Phonon 6.8M",
     description: "Compact local English speech (14.6 MB q8, full voice catalog).",
-    defaultVoice: "Juniper",
+    defaultVoice: "Harper",
     voices: PHONON_CATALOG_VOICES,
   },
   {
@@ -83,7 +83,7 @@ export const PHONON_MODELS: ReadonlyArray<PhononModelSpec> = [
     hfModel: "hf://gradium/phonon-13.3m-en",
     name: "Phonon 13.3M",
     description: "Compact local English speech with stronger text normalization (22.1 MB q8).",
-    defaultVoice: "Juniper",
+    defaultVoice: "Harper",
     voices: PHONON_CATALOG_VOICES,
     recommended: true,
   },
@@ -214,7 +214,7 @@ while True:
     if msg is None:
         break
     req_id = msg.get("id")
-    voice = msg.get("voice") or "Juniper"
+    voice = msg.get("voice") or "Harper"
     lines = msg.get("lines") or []
     try:
         for line in lines:
