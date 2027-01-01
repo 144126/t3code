@@ -50,7 +50,7 @@ export function LiveCallSection() {
   return (
     <SettingsSection
       title={gt`Live call`}
-      footer={gt`A floating button over every app. Tap it to talk with the thread on screen, or with a new one from anywhere else. Hold it to pick a thread. Drag it where you like.`}
+      footer={gt`A floating button over every app. Tap it to talk with the thread on screen, or start a new thread. Starting a call from another thread keeps the others on but muted; unmute several calls to send your voice to all of them. Hold it to see your calls, mute or end one, or pick a thread. Drag it where you like.`}
     >
       <ListToggleRow
         icon="mic"
