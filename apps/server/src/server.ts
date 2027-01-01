@@ -74,6 +74,7 @@ import * as CloudSpeech from "./speech/CloudSpeech.ts";
 import { speechHttpApiLayer } from "./speech/http.ts";
 import * as OpenRouterSignIn from "./speech/OpenRouterSignIn.ts";
 import { speechStreamRouteLayer } from "./speech/stream.ts";
+import { voiceCallStreamRouteLayer } from "./speech/voiceCallStream.ts";
 import * as SpeechSynthesisStreams from "./speech/synthesisStreams.ts";
 import * as PullRequestProviderRegistry from "./pullRequest/PullRequestProviderRegistry.ts";
 import * as PullRequestService from "./pullRequest/PullRequestService.ts";
@@ -1073,6 +1074,7 @@ const layerMakeRoutes = Layer.mergeAll(
     ServerHttp.layerStaticAndDevRoute,
     Ws.layer,
     speechStreamRouteLayer,
+    voiceCallStreamRouteLayer,
     SpeechSynthesisStreams.speechSynthesisAudioRouteLayer,
   ),
   McpGatewayHttp.layer.pipe(

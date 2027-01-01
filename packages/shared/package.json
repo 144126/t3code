@@ -206,6 +206,7 @@
     "./cloneUrl": "./src/cloneUrl.ts",
     "./m4a": "./src/m4a.ts",
     "./speech": "./src/speech.ts",
+    "./liveCall": "./src/liveCall.ts",
     "./pinOrderKey": "./src/pinOrderKey.ts",
     "./usageLimitsCopy": "./src/usageLimitsCopy.ts",
     "./usageFormatCopy": "./src/usageFormatCopy.ts",

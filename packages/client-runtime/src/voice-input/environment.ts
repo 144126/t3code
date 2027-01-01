@@ -21,6 +21,7 @@ import {
   type SpeechTranscriptionOptions,
   type SpeechPostProcessingOptions,
 } from "@t3tools/contracts/speech";
+import { VOICE_CALL_PATH } from "@t3tools/contracts/voiceCall";
 import {
   encodeSpeechPcmRequest,
   speechPcm16ToFloat32,
@@ -260,6 +261,27 @@ export const getEnvironmentSpeechStreamUrl = (prepared: PreparedConnection) => {
   }).pipe(
     Effect.map(({ ticket }) => {
       const url = new URL(SPEECH_STREAM_PATH, endpoint);
+      url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+      url.searchParams.set("wsTicket", Redacted.value(ticket));
+      return url.toString();
+    }),
+  );
+};
+
+export const getEnvironmentVoiceCallStreamUrl = (prepared: PreparedConnection) => {
+  let endpoint = prepared.httpBaseUrl;
+  return request({
+    group: "auth",
+    prepared,
+    method: "POST",
+    path: (urls) => {
+      endpoint = urls.webSocketTicketFor({ params: { use: "media" } });
+      return endpoint;
+    },
+    run: ({ client, headers }) => client.webSocketTicketFor({ headers, params: { use: "media" } }),
+  }).pipe(
+    Effect.map(({ ticket }) => {
+      const url = new URL(VOICE_CALL_PATH, endpoint);
       url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
       url.searchParams.set("wsTicket", Redacted.value(ticket));
       return url.toString();

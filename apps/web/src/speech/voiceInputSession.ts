@@ -547,6 +547,12 @@ export function cancelRawRecordingMatching(matches: (ownerKey: string) => boolea
   if (recording?.ownerKey && matches(recording.ownerKey)) recording.cancel();
 }
 
+export function cancelAllVoiceInputSessions(): void {
+  for (const session of sessions.keys()) {
+    if (session.state.phase !== "idle") session.cancel();
+  }
+}
+
 export function useRetainedVoiceInputSession(input: {
   readonly prepared: PreparedConnection | null;
   readonly grantId: string | null;

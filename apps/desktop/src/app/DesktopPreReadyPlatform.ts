@@ -302,13 +302,29 @@ export const make = Effect.gen(function* () {
       }
     }
 
+    const currentEnableFeatures = readCommandLineSwitchValue(
+      Electron.app.commandLine,
+      "enable-features",
+    );
+    const currentDisableFeatures = readCommandLineSwitchValue(
+      Electron.app.commandLine,
+      "disable-features",
+    );
+    const enableFeatures = DesktopEarlyElectronStartup.resolveEnableFeaturesSwitch({
+      enableFeatures: currentEnableFeatures,
+      disableFeatures: currentDisableFeatures,
+    });
+    if (enableFeatures !== null) {
+      Electron.app.commandLine.appendSwitch("enable-features", enableFeatures);
+    }
+
     // Chromium keeps only the last --disable-features value, so pass the merged list.
     const disableFeatures = DesktopEarlyElectronStartup.resolveDisableFeaturesSwitch({
       platform,
       env: process.env,
       ozonePlatform: readCommandLineSwitchValue(Electron.app.commandLine, "ozone-platform"),
-      enableFeatures: readCommandLineSwitchValue(Electron.app.commandLine, "enable-features"),
-      disableFeatures: readCommandLineSwitchValue(Electron.app.commandLine, "disable-features"),
+      enableFeatures: enableFeatures ?? currentEnableFeatures,
+      disableFeatures: currentDisableFeatures,
       readHyprctlVersionJson: () =>
         NodeChildProcess.execFileSync("hyprctl", ["version", "-j"], {
           encoding: "utf8",

@@ -5,6 +5,7 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   restoreEarlyLinuxDeviceScaleFactor,
   resolveEarlyLinuxPasswordStorePreference,
+  resolveEnableFeaturesSwitch,
   resolveDisableFeaturesSwitch,
 } from "./DesktopEarlyElectronStartup.ts";
 
@@ -36,6 +37,29 @@ describe("DesktopEarlyElectronStartup", () => {
     });
 
     assert.equal(preference, "auto");
+  });
+
+  describe("resolveEnableFeaturesSwitch", () => {
+    it("enables ChromeWideEchoCancellation while preserving existing features", () => {
+      assert.equal(
+        resolveEnableFeaturesSwitch({ enableFeatures: null, disableFeatures: null }),
+        "ChromeWideEchoCancellation",
+      );
+      assert.equal(
+        resolveEnableFeaturesSwitch({
+          enableFeatures: "PdfUseShowSaveFilePicker",
+          disableFeatures: null,
+        }),
+        "PdfUseShowSaveFilePicker,ChromeWideEchoCancellation",
+      );
+      assert.equal(
+        resolveEnableFeaturesSwitch({
+          enableFeatures: null,
+          disableFeatures: "ChromeWideEchoCancellation",
+        }),
+        null,
+      );
+    });
   });
 
   describe("resolveDisableFeaturesSwitch", () => {

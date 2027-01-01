@@ -256,6 +256,8 @@ export interface PhononSpeechLine extends PhononSpeechSpan {
 export interface PhononSpeechRequest {
   readonly lines: ReadonlyArray<PhononSpeechLine>;
   readonly voice: string;
+  /** False skips MP3 encoding and delivers PCM only (used by low-latency voice calls). */
+  readonly encodeMp3?: boolean;
 }
 
 export interface PhononSpeechModel {
@@ -319,7 +321,9 @@ export async function loadPhononSpeechModel(options: {
 
   type ActiveJob = {
     readonly id: number;
+    readonly encodeMp3: boolean;
     cancelled: boolean;
+    lastSpan: PhononSpeechSpan;
     encoder: InstanceType<typeof lame.Mp3Encoder> | null;
     limiter: ReturnType<typeof peakLimiter> | null;
     readonly onChunk: (bytes: Uint8Array) => void;
@@ -339,11 +343,15 @@ export async function loadPhononSpeechModel(options: {
 
   const emitSamples = (job: ActiveJob, samples: Float32Array, span: PhononSpeechSpan) => {
     if (job.cancelled || samples.length === 0) return;
-    job.encoder ??= new lame.Mp3Encoder(1, sampleRate, mp3Kbps(sampleRate));
+    job.lastSpan = span;
+    if (job.encodeMp3) {
+      job.encoder ??= new lame.Mp3Encoder(1, sampleRate, mp3Kbps(sampleRate));
+    }
     job.limiter ??= peakLimiter(sampleRate, 1);
     const limited = job.limiter.limit(samples);
     const pcm = pcm16Mono(limited, 1);
     if (pcm.length > 0) job.onPcm(pcm, sampleRate, span);
+    if (!job.encodeMp3 || !job.encoder) return;
     for (let start = 0; start < pcm.length && !job.cancelled; start += ENCODE_SLICE_SAMPLES) {
       emitChunk(job, job.encoder.encodeBuffer(pcm.subarray(start, start + ENCODE_SLICE_SAMPLES)));
     }
@@ -399,15 +407,20 @@ export async function loadPhononSpeechModel(options: {
         job.reject(new Error(message.error || "Phonon synthesis failed."));
         return;
       }
-      if (!job.cancelled && job.encoder && job.limiter) {
+      if (!job.cancelled && job.limiter) {
         const tail = pcm16Mono(job.limiter.flush(), 1);
-        for (let start = 0; start < tail.length; start += ENCODE_SLICE_SAMPLES) {
-          emitChunk(
-            job,
-            job.encoder.encodeBuffer(tail.subarray(start, start + ENCODE_SLICE_SAMPLES)),
-          );
+        if (tail.length > 0 && !job.encodeMp3) {
+          job.onPcm(tail, sampleRate, job.lastSpan);
         }
-        emitChunk(job, job.encoder.flush());
+        if (job.encodeMp3 && job.encoder) {
+          for (let start = 0; start < tail.length; start += ENCODE_SLICE_SAMPLES) {
+            emitChunk(
+              job,
+              job.encoder.encodeBuffer(tail.subarray(start, start + ENCODE_SLICE_SAMPLES)),
+            );
+          }
+          emitChunk(job, job.encoder.flush());
+        }
       }
       job.resolve();
     }
@@ -475,7 +488,9 @@ export async function loadPhononSpeechModel(options: {
         const id = nextId++;
         activeJob = {
           id,
+          encodeMp3: request.encodeMp3 !== false,
           cancelled: false,
+          lastSpan: { start: 0, end: 0 },
           encoder: null,
           limiter: null,
           onChunk,

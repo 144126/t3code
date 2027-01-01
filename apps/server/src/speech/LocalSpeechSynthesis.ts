@@ -1321,6 +1321,10 @@ export class LocalSpeechSynthesis extends Context.Service<
     readonly stream: (
       request: SpeechSynthesisRequest,
     ) => Stream.Stream<SpeechSynthesisPart, SpeechSynthesisError>;
+    /** Raw mono Int16 PCM chunks with sample rate, skipping MP3 encoding when possible. */
+    readonly streamPcm?: (
+      request: SpeechSynthesisRequest,
+    ) => Stream.Stream<{ readonly pcm: Int16Array; readonly rate: number }, SpeechSynthesisError>;
     /**
      * The install of `WORD_TIMING_MODEL_ID`, which `download`, `cancel` and `remove` manage like
      * a model; undefined where local models cannot run.
@@ -2017,6 +2021,7 @@ const make = Effect.gen(function* () {
   const speak = Effect.fnUntraced(function* (
     request: SpeechSynthesisRequest,
     queue: Queue.Queue<SpeechSynthesisPart, SpeechSynthesisError | Cause.Done>,
+    encodeMp3 = true,
   ) {
     const requestedModelId =
       request.model ||
@@ -2043,8 +2048,10 @@ const make = Effect.gen(function* () {
       let spokenSeconds = 0;
       const spoken = model
         .stream(
-          { lines, voice },
-          (bytes) => Queue.offerUnsafe(queue, bytes),
+          { lines, voice, encodeMp3 },
+          (bytes) => {
+            if (encodeMp3) Queue.offerUnsafe(queue, bytes);
+          },
           (pcm, rate, span) => {
             Queue.offerUnsafe(queue, { pcm, rate, startSeconds: spokenSeconds, span });
             spokenSeconds += pcm.length / rate;
@@ -2159,6 +2166,23 @@ const make = Effect.gen(function* () {
       Stream.withSpan("LocalSpeechSynthesis.stream"),
     );
 
+  const streamPcm = (request: SpeechSynthesisRequest) =>
+    Stream.callback<SpeechSynthesisPart, SpeechSynthesisError>((queue) =>
+      speak(request, queue, false),
+    ).pipe(
+      Stream.filter(
+        (part): part is Extract<SpeechSynthesisPart, { readonly pcm: Int16Array }> =>
+          !(part instanceof Uint8Array) && "pcm" in part,
+      ),
+      Stream.map(({ pcm, rate }) => ({ pcm, rate })),
+      Stream.tapError((error) =>
+        error.reason === "unavailable"
+          ? Effect.logWarning("Local PCM speech synthesis failed.", error)
+          : Effect.void,
+      ),
+      Stream.withSpan("LocalSpeechSynthesis.streamPcm"),
+    );
+
   return LocalSpeechSynthesis.of({
     catalog,
     download,
@@ -2167,6 +2191,7 @@ const make = Effect.gen(function* () {
     remove,
     prepare,
     stream,
+    streamPcm,
     wordTiming,
     align,
   });

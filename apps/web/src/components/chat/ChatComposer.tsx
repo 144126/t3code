@@ -183,6 +183,9 @@ import {
 } from "./composerContextUndo";
 import { ComposerBanner } from "./ComposerBanner";
 import { ReadAloudBar } from "./ReadAloudBar";
+import { VoiceCallBar } from "./VoiceCallBar";
+import { VoiceCallButton } from "./VoiceCallButton";
+import { voiceCallController, type VoiceCallStartTarget } from "../../speech/voiceCallSession";
 import { composerMainSurfaceClassName } from "./ComposerSurface";
 import { CollapsedComposerPromptPreview } from "./CollapsedComposerPromptPreview";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./ComposerBannerStack";
@@ -2653,23 +2656,156 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     () => void speechInput.setup.cancelDownload(),
   );
   const startSetupRecording = useStableCallback(() => void speechInput.setup.startRecording());
+  const voiceCallOwnerKey = composerDraftTargetKey;
+  const openVoiceCallThread = useStableCallback(() => {
+    if (routeKind === "draft" && draftId !== null) {
+      void navigate({
+        to: "/draft/$draftId",
+        params: buildDraftThreadRouteParams(draftId),
+      });
+      return;
+    }
+    void navigate({
+      to: "/$environmentId/$threadId",
+      params: buildThreadRouteParams(routeThreadRef),
+    });
+  });
+  const canSteerVoiceCall = useStableCallback(() => canSteer);
+  const sendVoiceCallDraftTurn = useStableCallback((text: string) => {
+    const send = captureDetachedSend?.();
+    const sendContext = composerRef.current?.getSendContext();
+    if (!send || !sendContext) return false;
+    send(undefined, "auto", "foreground", undefined, { prompt: text, sendContext });
+    return true;
+  });
+  const voiceCallThreadId = activeThreadId ?? routeThreadRef.threadId;
+  const voiceCallTitle = activeThread?.title || gt`New thread`;
+  const voiceCallTarget: VoiceCallStartTarget = {
+    ownerKey: voiceCallOwnerKey,
+    environmentId,
+    threadId: voiceCallThreadId,
+    isServerThread: routeKind === "server",
+    draftId,
+    threadTitle: voiceCallTitle,
+    runtimeMode,
+    canSteer: canSteerVoiceCall,
+    openThread: openVoiceCallThread,
+    sendDraftTurn: routeKind === "draft" ? sendVoiceCallDraftTurn : undefined,
+  };
+  const voiceCallDisabled =
+    !canOperateThread ||
+    environmentUnavailable !== null ||
+    projectSelectionRequired ||
+    isRevertingCheckpoint === true;
+  const handleVoiceCallShortcut = useStableCallback((event: KeyboardEvent) => {
+    if (event.repeat || event.isComposing) return;
+    if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+      if (event.code === "KeyV") {
+        event.preventDefault();
+        const current = voiceCallController.getSnapshot();
+        if (
+          current.status !== "idle" &&
+          current.status !== "error" &&
+          current.ownerKey === voiceCallTarget.ownerKey
+        ) {
+          voiceCallController.stop();
+        } else if (!voiceCallDisabled) {
+          void voiceCallController.start(voiceCallTarget);
+        }
+        return;
+      }
+      if (event.code === "KeyM") {
+        const current = voiceCallController.getSnapshot();
+        if (current.status !== "idle" && current.status !== "error") {
+          event.preventDefault();
+          voiceCallController.toggleMute();
+        }
+        return;
+      }
+    }
+    if (
+      event.code === "Space" &&
+      !event.altKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.shiftKey
+    ) {
+      const current = voiceCallController.getSnapshot();
+      if (current.status !== "speaking") return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.isContentEditable ||
+          target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.tagName === "BUTTON" ||
+          target.closest("[contenteditable='true']") !== null)
+      ) {
+        return;
+      }
+      event.preventDefault();
+      voiceCallController.interruptSpeech();
+    }
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the active voice call bound across draft promotion and thread renames
+  useEffect(() => {
+    voiceCallController.adoptTarget({
+      ownerKey: voiceCallOwnerKey,
+      environmentId,
+      threadId: voiceCallThreadId,
+      isServerThread: routeKind === "server",
+      draftId,
+      threadTitle: voiceCallTitle,
+      runtimeMode,
+      canSteer: canSteerVoiceCall,
+      openThread: openVoiceCallThread,
+      sendDraftTurn: routeKind === "draft" ? sendVoiceCallDraftTurn : undefined,
+    });
+  }, [
+    voiceCallOwnerKey,
+    environmentId,
+    voiceCallThreadId,
+    routeKind,
+    draftId,
+    voiceCallTitle,
+    runtimeMode,
+    canSteerVoiceCall,
+    openVoiceCallThread,
+    sendVoiceCallDraftTurn,
+  ]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers Alt+V (toggle call), Alt+M (mute), and Space (stop speaking) while this thread is active
+  useEffect(() => {
+    if (embedded || hiddenThread || backgroundThread) return;
+    window.addEventListener("keydown", handleVoiceCallShortcut);
+    return () => window.removeEventListener("keydown", handleVoiceCallShortcut);
+  }, [embedded, hiddenThread, backgroundThread, handleVoiceCallShortcut]);
+
   // Another draft's recording dims this mic in place, so the footer keeps its width.
   const showMic = speechInput.available || speechDownload || speechInput.busyElsewhere;
+  const voiceCallButton = !embedded ? (
+    <VoiceCallButton target={voiceCallTarget} disabled={voiceCallDisabled} />
+  ) : null;
   const speechControls =
-    showMic || speechInput.state.phase === "error" ? (
+    showMic || speechInput.state.phase === "error" || voiceCallButton ? (
       <>
-        <ComposerSpeechNotice
-          state={speechInput.state}
-          download={speechDownload}
-          disabled={
-            dictationDisabled ||
-            (!speechInput.available && speechInput.state.errorAction !== "settings")
-          }
-          onStart={() => void speechInput.start()}
-          onCancel={() => speechInput.cancel()}
-          onCancelDownload={() => void speechInput.setup.cancelDownload()}
-          onSkipPostProcessing={() => speechInput.skipPostProcessing()}
-        />
+        {showMic || speechInput.state.phase === "error" ? (
+          <ComposerSpeechNotice
+            state={speechInput.state}
+            download={speechDownload}
+            disabled={
+              dictationDisabled ||
+              (!speechInput.available && speechInput.state.errorAction !== "settings")
+            }
+            onStart={() => void speechInput.start()}
+            onCancel={() => speechInput.cancel()}
+            onCancelDownload={() => void speechInput.setup.cancelDownload()}
+            onSkipPostProcessing={() => speechInput.skipPostProcessing()}
+          />
+        ) : null}
+        {voiceCallButton}
         {showMic ? (
           <ComposerSpeechControls
             floatingStatus
@@ -5243,6 +5379,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       <ComposerBanner.Dock>
         <ComposerBanner.Column>
           <ComposerBannerStack items={shelfItems} />
+          <VoiceCallBar ownerKey={voiceCallOwnerKey} retryTarget={voiceCallTarget} />
           <ReadAloudBar />
           {showComposerTopDrawer ? (
             <ComposerBanner.Attachment>

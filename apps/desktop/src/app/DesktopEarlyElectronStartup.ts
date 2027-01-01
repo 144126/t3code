@@ -89,6 +89,8 @@ const FONT_DATA_SERVICE_FEATURE = "FontDataServiceLinux";
 const WASM_TRAP_HANDLER_FEATURE = "WebAssemblyTrapHandler";
 // Voice input would otherwise lower the system microphone volume and leave it lowered.
 const INPUT_VOLUME_FEATURE = "WebRtcAllowInputVolumeAdjustment";
+// Ensure Chromium's browser-wide AEC processes Web Audio AudioContext output in Electron.
+const CHROME_WIDE_AEC_FEATURE = "ChromeWideEchoCancellation";
 
 const featureListNames = (value: string | null): ReadonlyArray<string> =>
   (value ?? "").split(",").flatMap((entry) => entry.trim().match(/^\*?([^<:]+)/)?.[1] ?? []);
@@ -129,6 +131,19 @@ const hasBrokenColorManager = (readHyprctlVersionJson: () => string): boolean =>
     return false;
   }
 };
+
+export function resolveEnableFeaturesSwitch(input: {
+  readonly enableFeatures: string | null;
+  readonly disableFeatures: string | null;
+}): string | null {
+  const enabled = featureListNames(input.enableFeatures);
+  const disabled = featureListNames(input.disableFeatures);
+  const additions = [CHROME_WIDE_AEC_FEATURE].filter(
+    (feature) => !enabled.includes(feature) && !disabled.includes(feature),
+  );
+  if (additions.length === 0) return null;
+  return [...(input.enableFeatures === null ? [] : [input.enableFeatures]), ...additions].join(",");
+}
 
 export function resolveDisableFeaturesSwitch(input: {
   readonly platform: NodeJS.Platform;
