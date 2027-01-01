@@ -255,8 +255,8 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
       title={gt`Model & fallback order`}
       description={
         !unavailable && modelSource !== "project" && automaticModel && !mixedModel && selection
-          ? gt`Tried from top to bottom for new threads. Model #1 follows Automatic unless set; if a model is out of usage or unavailable, the next one is used. Projects can override #1.`
-          : gt`Tried from top to bottom for new threads. If a model is out of usage or unavailable, the next one is used. Projects can override #1.`
+          ? gt`Tried from top to bottom for new threads and when a model runs out mid-thread. Model #1 follows Automatic unless set; if a model is out of usage or unavailable, the next one is used. Projects can override #1.`
+          : gt`Tried from top to bottom for new threads and when a model runs out mid-thread. If a model is out of usage or unavailable, the next one is used. Projects can override #1.`
       }
       status={
         defaultLock.reason ??

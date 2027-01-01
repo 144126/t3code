@@ -1120,6 +1120,8 @@ export interface ProjectionStoreV2Shape {
     readonly threadId?: ThreadId;
     readonly includePendingResumes?: boolean;
     readonly activeLimitsOnly?: boolean;
+    /** Also returns usage-limit failures from runs that ended after this time, armed or not. */
+    readonly fallbackSince?: DateTime.Utc;
     readonly now: DateTime.Utc;
     readonly autoResume: boolean;
     readonly snooze: boolean;
@@ -7840,64 +7842,77 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ? sql`(julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(${DateTime.formatIso(options.now)})
                   OR (json_extract(item.payload_json, '$.failure.resetAt') IS NULL
                       AND julianday(r.completed_at) > julianday(${DateTime.formatIso(options.now)}, '-7 days')))`
-                : sql`(${laterReset} OR (${refusedContinuation} AND c3.run_id IS NULL))
-            AND t.archived_at IS NULL
-            AND json_extract(t.payload_json, '$.settledOverride') IS NOT 'settled'
-            AND json_extract(t.payload_json, '$.handoff.state') IS NOT 'departed'
-            AND (
+                : sql`(
               (
-                json_extract(t.payload_json, '$.limitRecovery.runId') IS r.run_id
+                (${laterReset} OR (${refusedContinuation} AND c3.run_id IS NULL))
                 AND (
-                  json_extract(t.payload_json, '$.limitRecovery.resetAt') IS json_extract(item.payload_json, '$.failure.resetAt')
-                  OR NOT ${laterReset}
-                )
-                AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
-                AND (
-                  ${booleanInt(options.includePendingResumes === true)}
-                  -- An older server armed it; the sweep keeps it only if the user asked for it.
-                  OR (
-                    json_extract(t.payload_json, '$.lineage.workflowStep') = 1
-                    AND json_extract(t.payload_json, '$.limitRecovery.explicitResume') IS NULL
+                  (
+                    json_extract(t.payload_json, '$.limitRecovery.runId') IS r.run_id
+                    AND (
+                      json_extract(t.payload_json, '$.limitRecovery.resetAt') IS json_extract(item.payload_json, '$.failure.resetAt')
+                      OR NOT ${laterReset}
+                    )
+                    AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
+                    AND (
+                      ${booleanInt(options.includePendingResumes === true)}
+                      -- An older server armed it; the sweep keeps it only if the user asked for it.
+                      OR (
+                        json_extract(t.payload_json, '$.lineage.workflowStep') = 1
+                        AND json_extract(t.payload_json, '$.limitRecovery.explicitResume') IS NULL
+                      )
+                      OR (
+                        julianday(json_extract(t.payload_json, '$.limitRecovery.resetAt')) <= julianday(${DateTime.formatIso(options.now)})
+                        AND (
+                          json_extract(t.payload_json, '$.snoozedUntil') IS NULL
+                          OR julianday(json_extract(t.payload_json, '$.snoozedUntil')) <= julianday(${DateTime.formatIso(options.now)})
+                        )
+                      )
+                    )
                   )
                   OR (
-                    julianday(json_extract(t.payload_json, '$.limitRecovery.resetAt')) <= julianday(${DateTime.formatIso(options.now)})
-                    AND (
-                      json_extract(t.payload_json, '$.snoozedUntil') IS NULL
-                      OR julianday(json_extract(t.payload_json, '$.snoozedUntil')) <= julianday(${DateTime.formatIso(options.now)})
+                    (
+                      json_extract(t.payload_json, '$.limitRecovery.runId') IS NOT r.run_id
+                      OR (
+                        json_extract(t.payload_json, '$.limitRecovery.resetAt') IS NOT json_extract(item.payload_json, '$.failure.resetAt')
+                        AND ${laterReset}
+                      )
                     )
+                    AND (
+                      -- The workflow owns its retries unless the user already chose to resume this run.
+                      (${booleanInt(options.autoResume)} AND json_extract(t.payload_json, '$.lineage.workflowStep') IS NOT 1)
+                      OR (${booleanInt(options.snooze)} AND julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(${DateTime.formatIso(options.now)}))
+                      -- A per-thread resume of the run a refused continuation retries carries over.
+                      OR (${carriesRecovery} AND (
+                        json_extract(t.payload_json, '$.lineage.workflowStep') IS NOT 1 OR ${mayBeExplicitResume}
+                      ))
+                    )
+                    -- A subagent of a settled, archived or deleted parent is abandoned work.
+                    AND ((${carriesRecovery} AND ${mayBeExplicitResume}) OR NOT EXISTS (
+                      SELECT 1 FROM orchestration_v2_projection_threads parent
+                      WHERE json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+                        AND parent.thread_id = json_extract(t.payload_json, '$.lineage.parentThreadId')
+                        AND (
+                          json_extract(parent.payload_json, '$.settledOverride') = 'settled'
+                          OR json_extract(parent.payload_json, '$.archivedAt') IS NOT NULL
+                          OR parent.deleted_at IS NOT NULL
+                        )
+                    ))
                   )
                 )
               )
               OR (
-                (
-                  json_extract(t.payload_json, '$.limitRecovery.runId') IS NOT r.run_id
-                  OR (
-                    json_extract(t.payload_json, '$.limitRecovery.resetAt') IS NOT json_extract(item.payload_json, '$.failure.resetAt')
-                    AND ${laterReset}
-                  )
-                )
+                -- Mid-thread fallback: a fresh usage-limit failure on an unarmed thread.
+                ${booleanInt(options.fallbackSince !== undefined)}
+                AND julianday(COALESCE(r.completed_at, r.requested_at)) >= julianday(${DateTime.formatIso(options.fallbackSince ?? options.now)})
                 AND (
-                  -- The workflow owns its retries unless the user already chose to resume this run.
-                  (${booleanInt(options.autoResume)} AND json_extract(t.payload_json, '$.lineage.workflowStep') IS NOT 1)
-                  OR (${booleanInt(options.snooze)} AND julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(${DateTime.formatIso(options.now)}))
-                  -- A per-thread resume of the run a refused continuation retries carries over.
-                  OR (${carriesRecovery} AND (
-                    json_extract(t.payload_json, '$.lineage.workflowStep') IS NOT 1 OR ${mayBeExplicitResume}
-                  ))
+                  json_extract(t.payload_json, '$.snoozedUntil') IS NULL
+                  OR julianday(json_extract(t.payload_json, '$.snoozedUntil')) <= julianday(${DateTime.formatIso(options.now)})
                 )
-                -- A subagent of a settled, archived or deleted parent is abandoned work.
-                AND ((${carriesRecovery} AND ${mayBeExplicitResume}) OR NOT EXISTS (
-                  SELECT 1 FROM orchestration_v2_projection_threads parent
-                  WHERE json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
-                    AND parent.thread_id = json_extract(t.payload_json, '$.lineage.parentThreadId')
-                    AND (
-                      json_extract(parent.payload_json, '$.settledOverride') = 'settled'
-                      OR json_extract(parent.payload_json, '$.archivedAt') IS NOT NULL
-                      OR parent.deleted_at IS NOT NULL
-                    )
-                ))
               )
             )
+            AND t.archived_at IS NULL
+            AND json_extract(t.payload_json, '$.settledOverride') IS NOT 'settled'
+            AND json_extract(t.payload_json, '$.handoff.state') IS NOT 'departed'
             AND NOT EXISTS (
               SELECT 1 FROM orchestration_v2_projection_runtime_requests request
               WHERE request.thread_id = t.thread_id AND request.status = 'pending'

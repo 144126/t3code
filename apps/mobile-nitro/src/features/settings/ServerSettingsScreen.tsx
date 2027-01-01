@@ -711,7 +711,7 @@ export function ServerSettingsScreen() {
                     ? undefined
                     : m(
                         msg(
-                          "Tried in order for new threads when a model is out of usage or unavailable.",
+                          "Tried in order for new threads and when a model runs out mid-thread; if a model is out of usage or unavailable, the next one is used.",
                         ),
                       )),
               )}

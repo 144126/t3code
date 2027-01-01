@@ -161,7 +161,7 @@ export interface NewThreadFallbackResolution {
   readonly fallbackIndex: number;
 }
 
-function isProviderUsableForModel(
+export function isProviderUsableForModel(
   provider: ServerProvider | undefined,
   model: string,
   now: number,
@@ -237,6 +237,78 @@ export function resolveNewThreadModelSelection(input: {
     };
   }
   return unchanged;
+}
+
+const modelSelectionModelKey = (selection: Pick<ModelSelection, "instanceId" | "model">) =>
+  `${selection.instanceId}\u0000${selection.model}`;
+
+/** Default model + fallbacks in priority order, with duplicate models removed. */
+export function orderedFallbackModelSelections(
+  defaultSelection: ModelSelection | null | undefined,
+  fallbackSelections: ReadonlyArray<ModelSelection>,
+): ReadonlyArray<ModelSelection> {
+  const seen = new Set<string>();
+  const ordered: Array<ModelSelection> = [];
+  for (const selection of defaultSelection
+    ? [defaultSelection, ...fallbackSelections]
+    : fallbackSelections) {
+    const key = modelSelectionModelKey(selection);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    ordered.push(selection);
+  }
+  return ordered;
+}
+
+/**
+ * Picks the next usable model in the default + fallback order after `failedSelection` failed
+ * (for example, because it hit its usage limit). Models in `triedSelections` are skipped so a
+ * thread never switches back to a model that already failed it. Searches after the failed
+ * model's place in the order first, then wraps around to earlier entries.
+ */
+export function resolveUsageLimitFallbackSelection(input: {
+  readonly failedSelection: ModelSelection;
+  readonly triedSelections?: ReadonlyArray<ModelSelection>;
+  readonly defaultSelection?: ModelSelection | null;
+  readonly fallbackSelections: ReadonlyArray<ModelSelection>;
+  readonly providers: readonly ServerProvider[];
+  readonly now: number;
+  readonly settings?: ServerSettings;
+  readonly projectId?: ProjectId | null;
+}): {
+  readonly selection: ModelSelection;
+  readonly provider: ServerProvider;
+  /** 0-based position in the default + fallback order. */
+  readonly orderIndex: number;
+} | null {
+  const order = orderedFallbackModelSelections(input.defaultSelection, input.fallbackSelections);
+  if (order.length === 0) return null;
+  const failedKey = modelSelectionModelKey(input.failedSelection);
+  const tried = new Set(
+    [input.failedSelection, ...(input.triedSelections ?? [])].map(modelSelectionModelKey),
+  );
+  const failedIndex = order.findIndex(
+    (selection) => modelSelectionModelKey(selection) === failedKey,
+  );
+  const candidates =
+    failedIndex < 0 ? order : [...order.slice(failedIndex + 1), ...order.slice(0, failedIndex)];
+  for (const selection of candidates) {
+    if (tried.has(modelSelectionModelKey(selection))) continue;
+    const provider = input.providers.find((entry) => entry.instanceId === selection.instanceId);
+    if (
+      !isProviderUsableForModel(
+        provider,
+        selection.model,
+        input.now,
+        input.settings,
+        input.projectId,
+      )
+    ) {
+      continue;
+    }
+    return { selection, provider, orderIndex: order.indexOf(selection) };
+  }
+  return null;
 }
 
 export const CHATGPT_USAGE_URL = "https://chatgpt.com/#settings/Usage";

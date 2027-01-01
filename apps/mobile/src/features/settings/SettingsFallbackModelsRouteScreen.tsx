@@ -194,7 +194,7 @@ export function SettingsFallbackModelsRouteScreen() {
               title={gt`Model order`}
               footer={
                 managedNote ??
-                gt`Tried from top to bottom for new threads. Drag handles to reorder, tap any model to edit its model or effort, or swipe left to remove.`
+                gt`Tried from top to bottom for new threads and when a model runs out mid-thread. Drag handles to reorder, tap any model to edit its model or effort, or swipe left to remove.`
               }
             >
               {!chain.hasExplicitDefault ? (

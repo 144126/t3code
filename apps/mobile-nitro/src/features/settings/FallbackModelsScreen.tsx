@@ -319,7 +319,7 @@ export function FallbackModelsScreen() {
             managedNote ??
             m(
               msg(
-                "Tried from top to bottom for new threads. Tap a model to change it, adjust effort, or reorder. Swipe left to remove.",
+                "Tried from top to bottom for new threads and when a model runs out mid-thread. Tap a model to change it, adjust effort, or reorder. Swipe left to remove.",
               ),
             )
           }

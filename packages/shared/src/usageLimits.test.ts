@@ -21,6 +21,8 @@ import {
   paceRemainingPercent,
   usageLimitDisplayPercent,
   resolveNewThreadModelSelection,
+  resolveUsageLimitFallbackSelection,
+  orderedFallbackModelSelections,
   unshownFailedHubAccounts,
 } from "./usageLimits.ts";
 
@@ -331,6 +333,134 @@ describe("new thread model fallback", () => {
         fallbackIndex: 2,
       },
     });
+  });
+});
+
+describe("usage-limit mid-thread fallback", () => {
+  const p = (instance: string, overrides: Partial<ServerProvider> = {}) =>
+    provider({ instanceId: ProviderInstanceId.make(instance), ...overrides });
+  const model = (
+    instance: string,
+    name: string,
+    options?: Array<{ id: string; value: string | boolean }>,
+  ) => ({
+    instanceId: ProviderInstanceId.make(instance),
+    model: name,
+    ...(options === undefined ? {} : { options }),
+  });
+  const p1 = p("one");
+  const p2 = p("two");
+  const p3 = p("three");
+  const p4 = p("four");
+  const m1 = model("one", "model-1", [{ id: "effort", value: "xhigh" }]);
+  const m2 = model("two", "model-2", [{ id: "effort", value: "high" }]);
+  const m3 = model("three", "model-3");
+  const m4 = model("four", "model-4");
+  const providers = [p1, p2, p3, p4];
+  const defaults = {
+    defaultSelection: m1,
+    fallbackSelections: [m2, m3, m4],
+    providers,
+    now,
+  };
+
+  it("orders and deduplicates the default and fallbacks", () => {
+    expect(orderedFallbackModelSelections(m1, [m1, m2, m2, m3])).toEqual([m1, m2, m3]);
+    expect(orderedFallbackModelSelections(null, [m2, m3])).toEqual([m2, m3]);
+  });
+
+  it("walks down the chain and skips every model already tried", () => {
+    expect(
+      resolveUsageLimitFallbackSelection({
+        ...defaults,
+        failedSelection: m1,
+      }),
+    ).toEqual({ selection: m2, provider: p2, orderIndex: 1 });
+    expect(
+      resolveUsageLimitFallbackSelection({
+        ...defaults,
+        failedSelection: m2,
+        triedSelections: [m2, m1],
+      }),
+    ).toEqual({ selection: m3, provider: p3, orderIndex: 2 });
+    expect(
+      resolveUsageLimitFallbackSelection({
+        ...defaults,
+        failedSelection: m3,
+        triedSelections: [m3, m2, m1],
+      }),
+    ).toEqual({ selection: m4, provider: p4, orderIndex: 3 });
+    expect(
+      resolveUsageLimitFallbackSelection({
+        ...defaults,
+        failedSelection: m4,
+        triedSelections: [m4, m3, m2, m1],
+      }),
+    ).toBeNull();
+  });
+
+  it("keeps the chosen model's effort options", () => {
+    expect(
+      resolveUsageLimitFallbackSelection({ ...defaults, failedSelection: m1 })?.selection,
+    ).toEqual(m2);
+  });
+
+  it("skips exhausted and unavailable providers and wraps around to earlier ones", () => {
+    const exhaustedThree = p("three", {
+      usageLimits: {
+        checkedAt: "2026-09-03T11:00:00.000Z",
+        windows: [{ ...window, usedPercent: 100 }],
+      },
+    });
+    expect(
+      resolveUsageLimitFallbackSelection({
+        ...defaults,
+        failedSelection: m2,
+        providers: [p1, p2, exhaustedThree, p4],
+      }),
+    ).toEqual({ selection: m4, provider: p4, orderIndex: 3 });
+    expect(
+      resolveUsageLimitFallbackSelection({
+        ...defaults,
+        failedSelection: m2,
+        providers: [p1, p2, exhaustedThree, { ...p4, enabled: false }],
+      }),
+    ).toEqual({ selection: m1, provider: p1, orderIndex: 0 });
+  });
+
+  it("starts from the top of the chain when the failed model is not in it", () => {
+    expect(
+      resolveUsageLimitFallbackSelection({
+        ...defaults,
+        failedSelection: model("other", "other-model"),
+      }),
+    ).toEqual({ selection: m1, provider: p1, orderIndex: 0 });
+  });
+
+  it("returns null when nothing is configured or usable", () => {
+    expect(
+      resolveUsageLimitFallbackSelection({
+        ...defaults,
+        failedSelection: m1,
+        fallbackSelections: [],
+        defaultSelection: m1,
+      }),
+    ).toBeNull();
+    expect(
+      resolveUsageLimitFallbackSelection({
+        ...defaults,
+        failedSelection: m1,
+        providers: [p1, { ...p2, auth: { status: "unauthenticated" } }, p3, p4],
+        settings: {
+          ...DEFAULT_SERVER_SETTINGS,
+          providerInstances: {
+            [p1.instanceId]: { driver: p1.driver, enabled: true, config: {} },
+            [p3.instanceId]: { driver: p3.driver, enabled: false, config: {} },
+            [p4.instanceId]: { driver: p4.driver, enabled: true, config: {} },
+          },
+        },
+      }),
+    ).toEqual({ selection: m4, provider: p4, orderIndex: 3 });
   });
 });
 

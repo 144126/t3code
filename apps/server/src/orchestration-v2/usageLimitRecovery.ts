@@ -1,4 +1,5 @@
 import { CommandId, MessageId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
   OrchestrationV2Command,
   OrchestrationV2LimitRecovery,
@@ -17,6 +18,51 @@ import {
 import type * as ProjectionStore from "./ProjectionStore.ts";
 
 export const MAX_OVERDUE_ARM_MS = 24 * 60 * 60 * 1000;
+
+const LIMIT_FALLBACK_ID_PREFIX = "limit-fallback:";
+
+/** Stable identity of the automatic fallback run for one failed run on one model. */
+export function usageLimitFallbackIdentity(
+  threadId: string,
+  failedRunId: string,
+  selection: Pick<ModelSelection, "instanceId" | "model">,
+): string {
+  return `${threadId}:${failedRunId}:${selection.instanceId}:${selection.model}`;
+}
+
+/**
+ * Continues a usage-limited run immediately on the next usable fallback model. It uses the
+ * same manual continuation path as a person pressing Resume, so it validates against the
+ * failed run and goes through provider switching in the Orchestrator.
+ */
+export function usageLimitFallbackCommand(
+  thread: ProjectionStore.ProjectionLimitRecoveryCandidate,
+  selection: ModelSelection,
+): OrchestrationV2Command | null {
+  if (
+    thread.status !== "failed" ||
+    thread.lastErrorClass !== "usage_limit" ||
+    !thread.latestRunId ||
+    thread.archivedAt !== null ||
+    thread.settledOverride === "settled" ||
+    thread.pendingRuntimeRequest !== null
+  )
+    return null;
+  const identity = usageLimitFallbackIdentity(thread.id, thread.latestRunId, selection);
+  return {
+    type: "message.dispatch",
+    commandId: CommandId.make(`${LIMIT_FALLBACK_ID_PREFIX}${identity}`),
+    messageId: MessageId.make(`${LIMIT_FALLBACK_ID_PREFIX}${identity}`),
+    threadId: thread.id,
+    manualContinuationOfRunId: thread.latestRunId,
+    modelSelection: selection,
+    text: "Continue where you left off.",
+    attachments: [],
+    dispatchMode: { type: "start_immediately" },
+    createdBy: "agent",
+    creationSource: "server",
+  };
+}
 
 const resumeIdentity = (threadId: string, runId: string) => `${threadId}:${runId}:`;
 

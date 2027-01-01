@@ -9650,6 +9650,24 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       yield* store.apply(turnItemUpdatedEvent("event:limit-shell:error", limitItem));
       yield* applyRun("failed");
       yield* assertSummary("Plan limit reached.", "usage_limit");
+      const fallbackOptions = { now, autoResume: false, snooze: false } as const;
+      assert.isUndefined(
+        (yield* store.getLimitRecoveryCandidates(fallbackOptions)).find(
+          (row) => row.id === threadId,
+        ),
+      );
+      assert.isDefined(
+        (yield* store.getLimitRecoveryCandidates({
+          ...fallbackOptions,
+          fallbackSince: DateTime.subtract(now, { seconds: 1 }),
+        })).find((row) => row.id === threadId),
+      );
+      assert.isUndefined(
+        (yield* store.getLimitRecoveryCandidates({
+          ...fallbackOptions,
+          fallbackSince: DateTime.add(now, { seconds: 1 }),
+        })).find((row) => row.id === threadId),
+      );
       const queuedRunId = RunId.make("run:limit-shell:queued");
       yield* store.apply(
         runEvent(
