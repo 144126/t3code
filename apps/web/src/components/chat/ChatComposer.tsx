@@ -2702,23 +2702,19 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
       if (event.code === "KeyV") {
         event.preventDefault();
-        const current = voiceCallController.getSnapshot();
-        if (
-          current.status !== "idle" &&
-          current.status !== "error" &&
-          current.ownerKey === voiceCallTarget.ownerKey
-        ) {
-          voiceCallController.stop();
+        const current = voiceCallController.getSnapshotForOwner(voiceCallTarget.ownerKey);
+        if (current.status !== "idle" && current.status !== "error") {
+          voiceCallController.stop(voiceCallTarget.ownerKey);
         } else if (!voiceCallDisabled) {
           void voiceCallController.start(voiceCallTarget);
         }
         return;
       }
       if (event.code === "KeyM") {
-        const current = voiceCallController.getSnapshot();
+        const current = voiceCallController.getSnapshotForOwner(voiceCallTarget.ownerKey);
         if (current.status !== "idle" && current.status !== "error") {
           event.preventDefault();
-          voiceCallController.toggleMute();
+          voiceCallController.toggleMute(voiceCallTarget.ownerKey);
         }
         return;
       }
@@ -2730,8 +2726,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       !event.metaKey &&
       !event.shiftKey
     ) {
-      const current = voiceCallController.getSnapshot();
-      if (current.status !== "speaking") return;
+      if (!voiceCallController.hasSpeakingCall()) return;
       const target = event.target as HTMLElement | null;
       if (
         target &&

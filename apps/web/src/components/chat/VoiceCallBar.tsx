@@ -1,5 +1,5 @@
 import { READ_ALOUD_SPEEDS } from "@t3tools/contracts/readAloud";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useState } from "react";
 import { useGT } from "gt-react";
 import {
   AlertCircleIcon,
@@ -15,6 +15,7 @@ import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { cn } from "~/lib/utils";
 import { useClientSettings } from "../../hooks/useSettings";
 import {
+  useVoiceCallSnapshot,
   voiceCallController,
   type VoiceCallSnapshot,
   type VoiceCallStartTarget,
@@ -53,6 +54,7 @@ export function resolveVoiceCallStatusLabel(
 ): string {
   if (snapshot.status === "error") return snapshot.error ?? gt`Voice call failed`;
   if (snapshot.status === "connecting") return gt`Connecting…`;
+  if (snapshot.dictationHeld && snapshot.status !== "speaking") return gt`Paused`;
   if (snapshot.muted && snapshot.status !== "speaking") return gt`Muted`;
   switch (snapshot.status) {
     case "listening":
@@ -82,11 +84,10 @@ interface VoiceCallBarProps {
 export function VoiceCallBar({ ownerKey, retryTarget }: VoiceCallBarProps) {
   const gt = useGT();
   const speedFormat = new Intl.NumberFormat(useFormattingLocale());
-  const snapshot = useSyncExternalStore(
-    voiceCallController.subscribe,
-    voiceCallController.getSnapshot,
-  );
+  const snapshot = useVoiceCallSnapshot(ownerKey);
   const readAloud = useClientSettings((value) => value.readAloud);
+  const subscribeLevel = (listener: () => void) =>
+    voiceCallController.subscribeLevel(ownerKey, listener);
 
   const belongsHere = snapshot.ownerKey === ownerKey && snapshot.status !== "idle";
   const live = belongsHere && snapshot.status !== "error";
@@ -128,7 +129,7 @@ export function VoiceCallBar({ ownerKey, retryTarget }: VoiceCallBarProps) {
                     size="icon-xs"
                     variant="ghost"
                     aria-label={gt`Dismiss error`}
-                    onClick={() => voiceCallController.dismissError()}
+                    onClick={() => voiceCallController.dismissError(ownerKey)}
                   />
                 }
                 label={gt`Dismiss`}
@@ -189,8 +190,8 @@ export function VoiceCallBar({ ownerKey, retryTarget }: VoiceCallBarProps) {
           <ComposerBanner.Actions className="flex-nowrap items-center gap-1">
             <div className="flex w-16 items-center">
               <VoiceLevelLine
-                subscribe={voiceCallController.subscribeLevel}
-                history={voiceCallController.getLevelHistory()}
+                subscribe={subscribeLevel}
+                history={voiceCallController.getLevelHistory(ownerKey)}
                 fadeEdges="symmetric"
                 className={cn(
                   "h-5 w-full text-foreground",
@@ -206,7 +207,7 @@ export function VoiceCallBar({ ownerKey, retryTarget }: VoiceCallBarProps) {
                     size="icon-xs"
                     variant="ghost"
                     aria-label={gt`Stop speaking`}
-                    onClick={() => voiceCallController.interruptSpeech()}
+                    onClick={() => voiceCallController.interruptSpeech(ownerKey)}
                   />
                 }
                 label={gt`Stop speaking (Space)`}
@@ -222,7 +223,7 @@ export function VoiceCallBar({ ownerKey, retryTarget }: VoiceCallBarProps) {
                   variant={snapshot.muted ? "secondary" : "ghost"}
                   aria-label={snapshot.muted ? gt`Unmute microphone` : gt`Mute microphone`}
                   aria-pressed={snapshot.muted}
-                  onClick={() => voiceCallController.toggleMute()}
+                  onClick={() => voiceCallController.toggleMute(ownerKey)}
                 />
               }
               label={snapshot.muted ? gt`Unmute (Alt+M)` : gt`Mute (Alt+M)`}
@@ -257,7 +258,7 @@ export function VoiceCallBar({ ownerKey, retryTarget }: VoiceCallBarProps) {
               render={
                 <button
                   type="button"
-                  onClick={() => voiceCallController.stop()}
+                  onClick={() => voiceCallController.stop(ownerKey)}
                   aria-label={gt`End voice call`}
                   className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-full bg-destructive/90 px-2.5 text-xs font-medium text-white shadow-xs shadow-destructive/24 transition-all duration-150 hover:bg-destructive active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                 />

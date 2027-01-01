@@ -331,6 +331,7 @@ export class VoiceInputSession {
           recordingStartedAt,
           sendPending: voiceInputBlocksSubmission(state) && this.pendingSubmission !== null,
         });
+        notifyVoiceInputActivity();
         if (this.target?.attachRecording) {
           for (const listener of registryListeners) listener();
         }
@@ -473,6 +474,30 @@ export class VoiceInputSession {
 
 const sessions = new Map<VoiceInputSession, number>();
 const registryListeners = new Set<() => void>();
+const voiceActivityListeners = new Set<() => void>();
+
+function notifyVoiceInputActivity() {
+  for (const listener of voiceActivityListeners) listener();
+}
+
+/** Notifies when any dictation session changes phase or owner. */
+export function subscribeVoiceInputActivity(listener: () => void): () => void {
+  voiceActivityListeners.add(listener);
+  return () => {
+    voiceActivityListeners.delete(listener);
+  };
+}
+
+/** Owner keys of the drafts being dictated into right now. */
+export function activeVoiceInputOwnerKeys(): ReadonlyArray<string> {
+  const owners: string[] = [];
+  for (const session of sessions.keys()) {
+    if (!voiceInputBlocksSubmission(session.state)) continue;
+    const ownerKey = session.ownerKey;
+    if (ownerKey !== null) owners.push(ownerKey);
+  }
+  return owners;
+}
 
 export function hasActiveVoiceInput(ownerKey: string): boolean {
   for (const session of sessions.keys()) {
@@ -524,6 +549,7 @@ function retainVoiceInputSession(key: SessionKey): () => void {
     }
     sessions.delete(session);
     session.dispose();
+    notifyVoiceInputActivity();
     for (const listener of registryListeners) listener();
   };
 }
@@ -545,12 +571,6 @@ function activeRecording() {
 export function cancelRawRecordingMatching(matches: (ownerKey: string) => boolean): void {
   const recording = activeRecording();
   if (recording?.ownerKey && matches(recording.ownerKey)) recording.cancel();
-}
-
-export function cancelAllVoiceInputSessions(): void {
-  for (const session of sessions.keys()) {
-    if (session.state.phase !== "idle") session.cancel();
-  }
 }
 
 export function useRetainedVoiceInputSession(input: {

@@ -1,6 +1,6 @@
 import { getEnvironmentVoiceCallStreamUrl } from "@t3tools/client-runtime/voice-input";
 import { setBackgroundUse } from "@t3tools/client-runtime/connection";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
@@ -21,6 +21,7 @@ import { cleanPhononText, readAloudText } from "@t3tools/shared/read-aloud";
 import { resolveSpeechVocabulary } from "@t3tools/shared/speech";
 import * as Schema from "effect/Schema";
 import { mSource, msg } from "gt-react";
+import { useSyncExternalStore } from "react";
 
 import type { DraftId } from "../composerDraftStore";
 import {
@@ -42,7 +43,7 @@ import { readAloudController } from "./readAloud";
 import { runEnvironmentSpeech } from "./runEnvironmentSpeech";
 import captureWorkletUrl from "./voiceCallCaptureWorklet.ts?worker&url";
 import playbackWorkletUrl from "./voiceCallPlaybackWorklet.ts?worker&url";
-import { cancelAllVoiceInputSessions } from "./voiceInputSession";
+import { activeVoiceInputOwnerKeys, subscribeVoiceInputActivity } from "./voiceInputSession";
 
 const decodeServerEvent = Schema.decodeUnknownSync(Schema.fromJsonString(VoiceCallServerEvent));
 
@@ -68,6 +69,7 @@ export interface VoiceCallSnapshot {
   readonly environmentId: EnvironmentId | null;
   readonly threadTitle: string | null;
   readonly muted: boolean;
+  readonly dictationHeld: boolean;
   readonly startedAt: number | null;
   readonly lastHeardText: string | null;
   readonly error: string | null;
@@ -98,6 +100,7 @@ const IDLE_SNAPSHOT: VoiceCallSnapshot = {
   environmentId: null,
   threadTitle: null,
   muted: false,
+  dictationHeld: false,
   startedAt: null,
   lastHeardText: null,
   error: null,
@@ -109,7 +112,7 @@ const IDLE_SNAPSHOT: VoiceCallSnapshot = {
 export const SILENT_VOICE_CALL_LEVEL_HISTORY = new Float32Array(LEVEL_HISTORY_LENGTH);
 
 /** Opens microphone capture with browser AEC enabled so Chromium cancels AudioContext TTS output. */
-async function openCallMicrophone(microphoneId: string, signal: AbortSignal): Promise<MediaStream> {
+async function openCallMicrophone(microphoneId: string): Promise<MediaStream> {
   const baseAudio: MediaTrackConstraints = {
     echoCancellation: true,
     noiseSuppression: true,
@@ -119,22 +122,15 @@ async function openCallMicrophone(microphoneId: string, signal: AbortSignal): Pr
   const constraints: MediaStreamConstraints = {
     audio: microphoneId ? { ...baseAudio, deviceId: { exact: microphoneId } } : baseAudio,
   };
-  let stream: MediaStream;
   try {
-    stream = await navigator.mediaDevices.getUserMedia(constraints);
+    return await navigator.mediaDevices.getUserMedia(constraints);
   } catch (error) {
     const name = typeof error === "object" && error !== null && "name" in error ? error.name : "";
     if (!microphoneId || (name !== "OverconstrainedError" && name !== "NotFoundError")) {
       throw error;
     }
-    signal.throwIfAborted();
-    stream = await navigator.mediaDevices.getUserMedia({ audio: baseAudio });
+    return await navigator.mediaDevices.getUserMedia({ audio: baseAudio });
   }
-  if (signal.aborted) {
-    stream.getTracks().forEach((track) => track.stop());
-    signal.throwIfAborted();
-  }
-  return stream;
 }
 
 function buildTranscriptionOptions(environmentId: EnvironmentId): SpeechTranscriptionOptions {
@@ -167,25 +163,185 @@ function resolveCallTtsSettings() {
   };
 }
 
-class VoiceCallController {
-  private snapshot: VoiceCallSnapshot = IDLE_SNAPSHOT;
-  private readonly listeners = new Set<() => void>();
-  private readonly levelListeners = new Set<() => void>();
-  private readonly levelHistory = new Float32Array(LEVEL_HISTORY_LENGTH);
-  private readonly presentedOwners = new Map<string, number>();
-  private readonly presentationListeners = new Set<() => void>();
+interface CallAudioLease {
+  readonly echoCancellationActive: boolean | null;
+  readonly playbackNode: AudioWorkletNode;
+  readonly release: () => void;
+}
 
-  private sessionAbort: AbortController | null = null;
-  private socket: WebSocket | null = null;
+/**
+ * One microphone capture and one playback context shared by every active call. Calls only gate
+ * whether the shared PCM frames go to their own server socket, so unmuting several calls never
+ * opens several microphones or audio graphs.
+ */
+class CallAudioHost {
+  private users = 0;
+  private opening: Promise<void> | null = null;
   private stream: MediaStream | null = null;
   private captureContext: AudioContext | null = null;
   private captureWorklet: AudioWorkletNode | null = null;
   private playbackContext: AudioContext | null = null;
+  private echoCancellationActive: boolean | null = null;
+  private readonly frameListeners = new Set<(frame: ArrayBuffer) => void>();
+  private readonly levelListeners = new Set<(level: number) => void>();
+  private readonly endedListeners = new Set<() => void>();
+
+  readonly subscribeFrames = (listener: (frame: ArrayBuffer) => void): (() => void) => {
+    this.frameListeners.add(listener);
+    return () => {
+      this.frameListeners.delete(listener);
+    };
+  };
+
+  readonly subscribeLevels = (listener: (level: number) => void): (() => void) => {
+    this.levelListeners.add(listener);
+    return () => {
+      this.levelListeners.delete(listener);
+    };
+  };
+
+  readonly subscribeEnded = (listener: () => void): (() => void) => {
+    this.endedListeners.add(listener);
+    return () => {
+      this.endedListeners.delete(listener);
+    };
+  };
+
+  private async open(): Promise<void> {
+    let stream: MediaStream | null = null;
+    let captureContext: AudioContext | null = null;
+    let playbackContext: AudioContext | null = null;
+    try {
+      const microphoneId = await chooseRecordingMicrophone();
+      stream = await openCallMicrophone(microphoneId);
+      const track = stream.getAudioTracks()[0];
+      const rawEc = track?.getSettings?.().echoCancellation as boolean | string | undefined;
+      const echoCancellationActive =
+        typeof rawEc === "boolean" ? rawEc : typeof rawEc === "string" ? rawEc !== "false" : null;
+      track?.addEventListener(
+        "ended",
+        () => {
+          for (const listener of this.endedListeners) listener();
+        },
+        { once: true },
+      );
+
+      captureContext = new AudioContext({ latencyHint: "interactive" });
+      playbackContext = new AudioContext({ latencyHint: "interactive" });
+      await Promise.all([
+        captureContext.audioWorklet.addModule(captureWorkletUrl),
+        playbackContext.audioWorklet.addModule(playbackWorkletUrl),
+      ]);
+
+      const captureWorklet = new AudioWorkletNode(captureContext, "t3-voice-call-capture", {
+        channelCount: 1,
+      });
+      captureContext.createMediaStreamSource(stream).connect(captureWorklet);
+      captureWorklet.connect(captureContext.destination);
+      captureWorklet.port.onmessage = ({
+        data,
+      }: MessageEvent<
+        { kind: "level"; value: number } | { kind: "frame"; buffer: ArrayBuffer }
+      >) => {
+        if (data.kind === "level") {
+          for (const listener of this.levelListeners) listener(data.value);
+          return;
+        }
+        for (const listener of this.frameListeners) listener(data.buffer);
+      };
+      await captureContext.resume();
+
+      this.stream = stream;
+      this.captureContext = captureContext;
+      this.captureWorklet = captureWorklet;
+      this.playbackContext = playbackContext;
+      this.echoCancellationActive = echoCancellationActive;
+    } catch (error) {
+      stream?.getTracks().forEach((track) => track.stop());
+      void captureContext?.close().catch(() => {});
+      void playbackContext?.close().catch(() => {});
+      this.opening = null;
+      throw error;
+    }
+  }
+
+  async retain(): Promise<CallAudioLease> {
+    this.users += 1;
+    try {
+      if (!this.opening) this.opening = this.open();
+      await this.opening;
+      const context = this.playbackContext;
+      if (!context) throw new Error("Could not prepare audio playback.");
+      const playbackNode = new AudioWorkletNode(context, "t3-voice-call-playback", {
+        numberOfInputs: 0,
+        numberOfOutputs: 1,
+        outputChannelCount: [1],
+      });
+      playbackNode.connect(context.destination);
+      await context.resume();
+      let released = false;
+      return {
+        echoCancellationActive: this.echoCancellationActive,
+        playbackNode,
+        release: () => {
+          if (released) return;
+          released = true;
+          try {
+            playbackNode.disconnect();
+          } catch {
+            // The node may already be disconnected by a closed context.
+          }
+          this.users = Math.max(0, this.users - 1);
+          if (this.users === 0) this.dispose();
+        },
+      };
+    } catch (error) {
+      this.users = Math.max(0, this.users - 1);
+      if (this.users === 0) this.dispose();
+      throw error;
+    }
+  }
+
+  private dispose(): void {
+    this.opening = null;
+    this.echoCancellationActive = null;
+    try {
+      // oxlint-disable-next-line unicorn/require-post-message-target-origin -- AudioWorklet MessagePorts do not accept a target origin
+      this.captureWorklet?.port.postMessage({ kind: "stop" });
+      this.captureWorklet?.disconnect();
+      this.captureWorklet?.port.close();
+    } catch {
+      // The worklet may already be gone.
+    }
+    this.captureWorklet = null;
+    this.stream?.getTracks().forEach((track) => track.stop());
+    this.stream = null;
+    void this.captureContext?.close().catch(() => {});
+    this.captureContext = null;
+    void this.playbackContext?.close().catch(() => {});
+    this.playbackContext = null;
+    this.frameListeners.clear();
+    this.levelListeners.clear();
+    this.endedListeners.clear();
+  }
+}
+
+class ActiveVoiceCall {
+  snapshot: VoiceCallSnapshot = IDLE_SNAPSHOT;
+  private readonly levelListeners = new Set<() => void>();
+  private readonly levelHistory = new Float32Array(LEVEL_HISTORY_LENGTH);
+
+  private sessionAbort: AbortController | null = null;
+  private socket: WebSocket | null = null;
   private playbackWorklet: AudioWorkletNode | null = null;
+  private audioLease: CallAudioLease | null = null;
+  private unsubscribeFrames: (() => void) | null = null;
+  private unsubscribeLevels: (() => void) | null = null;
+  private unsubscribeEnded: (() => void) | null = null;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private threadUnsubscribers: Array<() => void> = [];
 
-  private activeTarget: VoiceCallStartTarget | null = null;
+  private target: VoiceCallStartTarget;
   private boundRef: ScopedThreadRef | null = null;
   private runtimeMode: RuntimeMode = "approval-required";
   private introduced = false;
@@ -205,67 +361,79 @@ class VoiceCallController {
   private acceptingPcm = false;
   private sendQueue: Promise<void> = Promise.resolve();
   private generation = 0;
+  private mutedByDictation = false;
+  private dictationHold = false;
+  private heardWhileHeld = false;
+  private awaitNextSpeech = false;
 
-  readonly subscribe = (listener: () => void): (() => void) => {
-    this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
-  };
-
-  readonly getSnapshot = (): VoiceCallSnapshot => this.snapshot;
-
-  readonly subscribeLevel = (listener: () => void): (() => void) => {
-    this.levelListeners.add(listener);
-    return () => this.levelListeners.delete(listener);
-  };
-
-  readonly getLevelHistory = (): Float32Array => this.levelHistory;
-
-  presentOwner(ownerKey: string): () => void {
-    this.presentedOwners.set(ownerKey, (this.presentedOwners.get(ownerKey) ?? 0) + 1);
-    for (const listener of this.presentationListeners) listener();
-    return () => {
-      const next = (this.presentedOwners.get(ownerKey) ?? 1) - 1;
-      if (next > 0) this.presentedOwners.set(ownerKey, next);
-      else this.presentedOwners.delete(ownerKey);
-      for (const listener of this.presentationListeners) listener();
-    };
+  constructor(
+    private readonly controller: VoiceCallController,
+    private readonly audio: CallAudioHost,
+    target: VoiceCallStartTarget,
+  ) {
+    this.target = target;
+    this.runtimeMode = target.runtimeMode;
   }
 
-  readonly subscribePresentation = (listener: () => void): (() => void) => {
-    this.presentationListeners.add(listener);
-    return () => this.presentationListeners.delete(listener);
-  };
-
-  isOwnerPresented(ownerKey: string | null): boolean {
-    return ownerKey !== null && this.presentedOwners.has(ownerKey);
+  get ownerKey(): string {
+    return this.snapshot.ownerKey ?? this.target.ownerKey;
   }
 
-  openCallThread(): void {
-    this.activeTarget?.openThread?.();
+  isLive(): boolean {
+    return this.snapshot.status !== "idle" && this.snapshot.status !== "error";
   }
 
-  /** Updates live metadata (e.g. when a draft promotes to a server thread or gets renamed). */
-  adoptTarget(target: VoiceCallStartTarget): void {
-    if (this.snapshot.status === "idle") return;
-    const matchesOwner =
+  matchesTarget(target: VoiceCallStartTarget): boolean {
+    return (
       this.snapshot.ownerKey === target.ownerKey ||
       (this.snapshot.threadRef !== null &&
         this.snapshot.threadRef.environmentId === target.environmentId &&
         this.snapshot.threadRef.threadId === target.threadId) ||
-      (this.snapshot.draftId !== null && this.snapshot.draftId === target.draftId);
-    if (!matchesOwner) return;
+      (this.snapshot.draftId !== null && this.snapshot.draftId === target.draftId) ||
+      // A draft keeps its thread id when it promotes to a server thread.
+      (this.snapshot.draftId !== null &&
+        this.target.environmentId === target.environmentId &&
+        this.target.threadId === target.threadId)
+    );
+  }
 
-    this.activeTarget = target;
+  isDictationTarget(ownerKeys: ReadonlyArray<string>): boolean {
+    const keys: Array<string | null> = [
+      this.snapshot.ownerKey,
+      this.snapshot.draftId,
+      this.snapshot.threadRef === null ? null : scopedThreadKey(this.snapshot.threadRef),
+      this.target.ownerKey,
+      this.target.draftId,
+    ];
+    return keys.some((key) => key !== null && ownerKeys.includes(key));
+  }
+
+  readonly subscribeLevel = (listener: () => void): (() => void) => {
+    this.levelListeners.add(listener);
+    return () => {
+      this.levelListeners.delete(listener);
+    };
+  };
+
+  readonly getLevelHistory = (): Float32Array => this.levelHistory;
+
+  openCallThread(): void {
+    this.target.openThread?.();
+  }
+
+  /** Updates live metadata (e.g. when a draft promotes to a server thread or gets renamed). */
+  adoptTarget(target: VoiceCallStartTarget): void {
+    if (this.snapshot.status === "idle" || !this.matchesTarget(target)) return;
+    this.target = target;
     this.runtimeMode = target.runtimeMode;
     const nextRef = scopeThreadRef(target.environmentId, target.threadId);
-    if (
+    const shouldBind =
+      this.isLive() &&
       target.isServerThread &&
       (this.boundRef === null ||
         this.boundRef.environmentId !== nextRef.environmentId ||
-        this.boundRef.threadId !== nextRef.threadId)
-    ) {
-      this.bindThread(nextRef);
-    }
+        this.boundRef.threadId !== nextRef.threadId);
+    if (shouldBind) this.bindThread(nextRef);
     this.publish({
       ...this.snapshot,
       ownerKey: target.ownerKey,
@@ -274,18 +442,9 @@ class VoiceCallController {
     });
   }
 
-  async start(target: VoiceCallStartTarget): Promise<void> {
-    if (this.snapshot.status !== "idle" && this.snapshot.status !== "error") {
-      if (this.snapshot.ownerKey === target.ownerKey) {
-        this.stop();
-        return;
-      }
-      this.stop();
-    }
-
+  async start(): Promise<void> {
+    const target = this.target;
     const gen = ++this.generation;
-    readAloudController.stop();
-    cancelAllVoiceInputSessions();
 
     const prepared = readPreparedConnection(target.environmentId);
     if (!prepared) {
@@ -302,8 +461,6 @@ class VoiceCallController {
 
     const abort = new AbortController();
     this.sessionAbort = abort;
-    this.activeTarget = target;
-    this.runtimeMode = target.runtimeMode;
     this.introduced = false;
     this.waitingForReply = false;
     this.agentWorking = false;
@@ -331,6 +488,7 @@ class VoiceCallController {
       environmentId: target.environmentId,
       threadTitle: target.threadTitle,
       muted: false,
+      dictationHeld: this.dictationHold,
       startedAt: Date.now(),
       lastHeardText: null,
       error: null,
@@ -339,57 +497,21 @@ class VoiceCallController {
       echoCancellationActive: null,
     });
 
-    setBackgroundUse(VOICE_CALL_BACKGROUND_KEY, [target.environmentId]);
-
-    const openedStream: { current: MediaStream | null } = { current: null };
     try {
-      const micId = await chooseRecordingMicrophone();
-      abort.signal.throwIfAborted();
-
-      const [mediaStream, wsUrl] = await Promise.all([
-        openCallMicrophone(micId, abort.signal).then((media) => {
-          openedStream.current = media;
-          return media;
-        }),
-        runEnvironmentSpeech(getEnvironmentVoiceCallStreamUrl(prepared), { signal: abort.signal }),
-      ]);
+      const tts = resolveCallTtsSettings();
+      const lease = await this.audio.retain();
       if (this.generation !== gen || abort.signal.aborted) {
-        mediaStream.getTracks().forEach((track) => track.stop());
+        lease.release();
         return;
       }
-
-      this.stream = mediaStream;
-      openedStream.current = null;
-      const track = mediaStream.getAudioTracks()[0];
-      const rawEc = track?.getSettings?.().echoCancellation as boolean | string | undefined;
-      const echoCancellationActive =
-        typeof rawEc === "boolean" ? rawEc : typeof rawEc === "string" ? rawEc !== "false" : null;
-      if (track) {
-        track.addEventListener(
-          "ended",
-          () => {
-            if (this.generation === gen) {
-              this.fail("The microphone disconnected.");
-            }
-          },
-          { once: true },
-        );
-      }
-
-      // Single playback AudioContext feeding destination directly so Chromium AEC cancels TTS.
-      const playbackContext = new AudioContext({ latencyHint: "interactive" });
-      this.playbackContext = playbackContext;
-      await playbackContext.audioWorklet.addModule(playbackWorkletUrl);
+      this.audioLease = lease;
+      const wsUrl = await runEnvironmentSpeech(getEnvironmentVoiceCallStreamUrl(prepared), {
+        signal: abort.signal,
+      });
       if (this.generation !== gen || abort.signal.aborted) return;
 
-      const playbackWorklet = new AudioWorkletNode(playbackContext, "t3-voice-call-playback", {
-        numberOfInputs: 0,
-        numberOfOutputs: 1,
-        outputChannelCount: [1],
-      });
+      const playbackWorklet = lease.playbackNode;
       this.playbackWorklet = playbackWorklet;
-      playbackWorklet.connect(playbackContext.destination);
-      const tts = resolveCallTtsSettings();
       // oxlint-disable-next-line unicorn/require-post-message-target-origin -- AudioWorklet MessagePorts do not accept a target origin
       playbackWorklet.port.postMessage({ kind: "speed", value: tts.speed });
       playbackWorklet.port.onmessage = ({
@@ -408,48 +530,20 @@ class VoiceCallController {
           this.syncDerivedStatus();
         }
       };
-      await playbackContext.resume();
-      if (this.generation !== gen || abort.signal.aborted) return;
 
-      // Capture AudioContext resamples mic frames to 512-sample 16 kHz PCM16 for Silero VAD.
-      const captureContext = new AudioContext({ latencyHint: "interactive" });
-      this.captureContext = captureContext;
-      await captureContext.audioWorklet.addModule(captureWorkletUrl);
-      if (this.generation !== gen || abort.signal.aborted) return;
-
-      const captureWorklet = new AudioWorkletNode(captureContext, "t3-voice-call-capture", {
-        channelCount: 1,
+      this.unsubscribeEnded = this.audio.subscribeEnded(() => {
+        if (this.generation === gen) this.fail("The microphone disconnected.");
       });
-      this.captureWorklet = captureWorklet;
-      if (this.snapshot.muted) {
-        // oxlint-disable-next-line unicorn/require-post-message-target-origin -- AudioWorklet MessagePorts do not accept a target origin
-        captureWorklet.port.postMessage({ kind: "mute", value: true });
-      }
-      captureContext.createMediaStreamSource(mediaStream).connect(captureWorklet);
-      captureWorklet.connect(captureContext.destination);
-      captureWorklet.port.onmessage = ({
-        data,
-      }: MessageEvent<
-        { kind: "level"; value: number } | { kind: "frame"; buffer: ArrayBuffer }
-      >) => {
-        if (this.generation !== gen) return;
-        if (data.kind === "level") {
-          if (!this.aiPlaying || this.userSpeaking) {
-            this.pushLevel(data.value);
-          }
-          return;
-        }
-        if (
-          data.kind === "frame" &&
-          this.socket &&
-          this.socket.readyState === WebSocket.OPEN &&
-          !this.snapshot.muted
-        ) {
-          this.socket.send(data.buffer);
-        }
-      };
-      await captureContext.resume();
-      if (this.generation !== gen || abort.signal.aborted) return;
+      this.unsubscribeLevels = this.audio.subscribeLevels((value) => {
+        if (this.generation !== gen || this.snapshot.muted) return;
+        if (!this.aiPlaying || this.userSpeaking) this.pushLevel(value);
+      });
+      this.unsubscribeFrames = this.audio.subscribeFrames((frame) => {
+        if (this.generation !== gen || this.snapshot.muted) return;
+        if (!this.socket || this.socket.readyState !== WebSocket.OPEN) return;
+        if (this.dictationHold) this.heardWhileHeld = true;
+        this.socket.send(frame);
+      });
 
       const ws = new WebSocket(wsUrl);
       ws.binaryType = "arraybuffer";
@@ -495,7 +589,7 @@ class VoiceCallController {
           this.snapshot.status !== "idle" &&
           this.snapshot.status !== "error"
         ) {
-          this.stop();
+          this.controller.stop(this.ownerKey);
         }
       });
       ws.addEventListener("error", () => {
@@ -528,10 +622,9 @@ class VoiceCallController {
 
       this.publish({
         ...this.snapshot,
-        echoCancellationActive,
+        echoCancellationActive: lease.echoCancellationActive,
       });
     } catch (error) {
-      openedStream.current?.getTracks().forEach((track) => track.stop());
       if (this.generation !== gen) return;
       const message = error instanceof Error ? error.message : "Could not start the voice call.";
       this.fail(message);
@@ -539,22 +632,73 @@ class VoiceCallController {
   }
 
   toggleMute(): void {
-    if (this.snapshot.status === "idle" || this.snapshot.status === "error") return;
-    const muted = !this.snapshot.muted;
-    // oxlint-disable-next-line unicorn/require-post-message-target-origin -- AudioWorklet MessagePorts do not accept a target origin
-    this.captureWorklet?.port.postMessage({ kind: "mute", value: muted });
+    if (!this.isLive()) return;
+    this.mutedByDictation = false;
+    this.setMuted(!this.snapshot.muted);
+  }
+
+  /** Mutes for dictation without overwriting a mute the user chose themselves. */
+  muteByDictation(): void {
+    if (!this.isLive() || this.snapshot.muted) return;
+    this.setMuted(true);
+    this.mutedByDictation = true;
+  }
+
+  restoreDictationMute(): void {
+    if (!this.mutedByDictation) return;
+    this.mutedByDictation = false;
+    if (this.isLive() && this.snapshot.muted) this.setMuted(false);
+  }
+
+  clearDictationMute(): void {
+    this.mutedByDictation = false;
+  }
+
+  setMuted(muted: boolean): void {
+    if (!this.isLive() || this.snapshot.muted === muted) return;
+    this.publish({ ...this.snapshot, muted });
     this.sendCommand({ type: "mute", muted });
     if (muted) {
       this.userSpeaking = false;
       this.transcribing = false;
+      this.levelHistory.fill(0);
+      this.notifyLevels();
     }
-    this.publish({ ...this.snapshot, muted });
+    this.syncDerivedStatus();
+  }
+
+  /**
+   * While a dictation records into this call's own thread, the dictation owns the transcript.
+   * Audio still reaches the call (so barge-in keeps working), but its turns are not dispatched.
+   */
+  setDictationHold(held: boolean): void {
+    if (this.dictationHold === held) return;
+    this.dictationHold = held;
+    if (this.snapshot.status !== "idle") {
+      this.publish({ ...this.snapshot, dictationHeld: held });
+    }
+    if (held) {
+      this.heardWhileHeld = false;
+      this.awaitNextSpeech = false;
+      return;
+    }
+    if (this.heardWhileHeld) {
+      this.userSpeaking = false;
+      this.transcribing = false;
+      this.awaitNextSpeech = true;
+      if (this.socket?.readyState === WebSocket.OPEN) {
+        // Discard audio the call heard while the dictation owned this thread.
+        this.sendCommand({ type: "mute", muted: true });
+        this.sendCommand({ type: "mute", muted: this.snapshot.muted });
+      }
+    }
+    this.heardWhileHeld = false;
     this.syncDerivedStatus();
   }
 
   /** Silences AI speech immediately without hanging up the call. */
   interruptSpeech(): void {
-    if (this.snapshot.status === "idle") return;
+    if (!this.isLive()) return;
     this.minAcceptedSpeakSeq = this.speakSeq + 1;
     this.acceptingPcm = false;
     this.dismissActiveAssistantMessages();
@@ -566,8 +710,7 @@ class VoiceCallController {
   }
 
   setSpeed(speed: number): void {
-    const current = getClientSettings().readAloud ?? DEFAULT_READ_ALOUD_SETTINGS;
-    void updateClientSettings({ readAloud: { ...current, speed } });
+    if (!this.isLive()) return;
     // oxlint-disable-next-line unicorn/require-post-message-target-origin -- AudioWorklet MessagePorts do not accept a target origin
     this.playbackWorklet?.port.postMessage({ kind: "speed", value: speed });
     if (this.socket?.readyState === WebSocket.OPEN) {
@@ -584,16 +727,10 @@ class VoiceCallController {
     }
   }
 
-  dismissError(): void {
-    if (this.snapshot.status === "error") {
-      this.publish(IDLE_SNAPSHOT);
-    }
-  }
-
   stop(): void {
     this.generation += 1;
     this.teardownResources();
-    this.publish(IDLE_SNAPSHOT);
+    this.snapshot = IDLE_SNAPSHOT;
   }
 
   private fail(message: string): void {
@@ -603,17 +740,16 @@ class VoiceCallController {
     this.publish({
       ...IDLE_SNAPSHOT,
       status: "error",
-      ownerKey: prev.ownerKey,
+      ownerKey: prev.ownerKey ?? this.target.ownerKey,
       threadRef: prev.threadRef,
-      draftId: prev.draftId,
-      environmentId: prev.environmentId,
-      threadTitle: prev.threadTitle,
+      draftId: prev.draftId ?? this.target.draftId,
+      environmentId: prev.environmentId ?? this.target.environmentId,
+      threadTitle: prev.threadTitle ?? this.target.threadTitle,
       error: message,
     });
   }
 
   private teardownResources(): void {
-    setBackgroundUse(VOICE_CALL_BACKGROUND_KEY, []);
     if (this.heartbeatTimer !== null) {
       clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = null;
@@ -634,31 +770,31 @@ class VoiceCallController {
       }
       this.socket = null;
     }
-    try {
-      // oxlint-disable-next-line unicorn/require-post-message-target-origin -- AudioWorklet MessagePorts do not accept a target origin
-      this.captureWorklet?.port.postMessage({ kind: "stop" });
-      this.captureWorklet?.disconnect();
-      this.captureWorklet?.port.close();
-    } catch {}
-    this.captureWorklet = null;
+    this.unsubscribeFrames?.();
+    this.unsubscribeFrames = null;
+    this.unsubscribeLevels?.();
+    this.unsubscribeLevels = null;
+    this.unsubscribeEnded?.();
+    this.unsubscribeEnded = null;
     try {
       // oxlint-disable-next-line unicorn/require-post-message-target-origin -- AudioWorklet MessagePorts do not accept a target origin
       this.playbackWorklet?.port.postMessage({ kind: "stop" });
-      this.playbackWorklet?.disconnect();
       this.playbackWorklet?.port.close();
-    } catch {}
+    } catch {
+      // Ignore teardown playback errors.
+    }
     this.playbackWorklet = null;
-    this.stream?.getTracks().forEach((track) => track.stop());
-    this.stream = null;
-    void this.captureContext?.close().catch(() => {});
-    this.captureContext = null;
-    void this.playbackContext?.close().catch(() => {});
-    this.playbackContext = null;
+    this.audioLease?.release();
+    this.audioLease = null;
     this.userSpeaking = false;
     this.transcribing = false;
     this.aiPlaying = false;
     this.waitingForReply = false;
     this.agentWorking = false;
+    this.dictationHold = false;
+    this.mutedByDictation = false;
+    this.heardWhileHeld = false;
+    this.awaitNextSpeech = false;
     this.levelHistory.fill(0);
     this.notifyLevels();
   }
@@ -680,11 +816,11 @@ class VoiceCallController {
 
   private publish(next: VoiceCallSnapshot): void {
     this.snapshot = next;
-    for (const listener of this.listeners) listener();
+    this.controller.callChanged();
   }
 
   private syncDerivedStatus(): void {
-    if (this.snapshot.status === "idle" || this.snapshot.status === "error") return;
+    if (!this.isLive()) return;
     if (this.snapshot.status === "connecting" && this.snapshot.vadEngine === null) return;
 
     const status: VoiceCallStatus = this.userSpeaking
@@ -720,6 +856,7 @@ class VoiceCallController {
         });
         return;
       case "vad":
+        if (event.speaking) this.awaitNextSpeech = false;
         this.userSpeaking = event.speaking;
         if (event.speaking && event.bargeIn) {
           // Pause playback with a 20 ms fade while confirming whether this is real speech or "mhm".
@@ -759,6 +896,10 @@ class VoiceCallController {
           // oxlint-disable-next-line unicorn/require-post-message-target-origin -- AudioWorklet MessagePorts do not accept a target origin
           this.playbackWorklet?.port.postMessage({ kind: "clear" });
           this.aiPlaying = false;
+        }
+        if (this.dictationHold || this.awaitNextSpeech) {
+          this.syncDerivedStatus();
+          return;
         }
         this.publish({ ...this.snapshot, lastHeardText: event.text });
         this.enqueueUserTurn(event.text);
@@ -864,7 +1005,7 @@ class VoiceCallController {
   }
 
   private handleThreadItems(items: ReadonlyArray<OrchestrationV2ProjectedTurnItem>): void {
-    if (this.snapshot.status === "idle" || this.snapshot.status === "error") return;
+    if (!this.isLive()) return;
     let startIndex = -1;
     if (this.lastSentMessageId !== null) {
       startIndex = items.findLastIndex(
@@ -936,12 +1077,12 @@ class VoiceCallController {
       this.introduced || trimmed.startsWith("/") ? trimmed : `${trimmed}\n\n${VOICE_CALL_NOTE}`;
 
     // First turn on an uncreated draft thread uses ChatView's native draft creation/promotion flow.
-    if (this.boundRef === null && this.activeTarget && !this.activeTarget.isServerThread) {
-      const sendDraft = this.activeTarget.sendDraftTurn;
+    if (this.boundRef === null && !this.target.isServerThread) {
+      const sendDraft = this.target.sendDraftTurn;
       if (!sendDraft) {
         throw new Error("Open the thread to start the first turn.");
       }
-      const ref = scopeThreadRef(this.activeTarget.environmentId, this.activeTarget.threadId);
+      const ref = scopeThreadRef(this.target.environmentId, this.target.threadId);
       this.introduced = true;
       const accepted = await sendDraft(text);
       if (this.generation !== gen) return;
@@ -963,7 +1104,7 @@ class VoiceCallController {
       shell?.runtime?.status === "starting";
     const starting =
       shell?.runtime?.status === "preparing" || shell?.runtime?.status === "starting";
-    const canSteer = this.activeTarget?.canSteer() ?? true;
+    const canSteer = this.target.canSteer();
     const dispatchMode = running
       ? !starting && canSteer
         ? ("steer" as const)
@@ -996,4 +1137,214 @@ class VoiceCallController {
   }
 }
 
+class VoiceCallController {
+  private readonly audio = new CallAudioHost();
+  private readonly calls = new Map<string, ActiveVoiceCall>();
+  private readonly listeners = new Set<() => void>();
+  private readonly presentedOwners = new Map<string, number>();
+  private readonly presentationListeners = new Set<() => void>();
+  private activeSnapshots: ReadonlyArray<VoiceCallSnapshot> = [];
+  private backgroundKey = "";
+  private dictationActive = false;
+
+  constructor() {
+    this.dictationActive = activeVoiceInputOwnerKeys().length > 0;
+    subscribeVoiceInputActivity(() => this.syncDictation());
+  }
+
+  readonly subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+
+  /** Live calls in start order; error entries stay per-thread for their retry banner. */
+  readonly getSnapshots = (): ReadonlyArray<VoiceCallSnapshot> => this.activeSnapshots;
+
+  getSnapshotForOwner(ownerKey: string): VoiceCallSnapshot {
+    return this.calls.get(ownerKey)?.snapshot ?? IDLE_SNAPSHOT;
+  }
+
+  callChanged(): void {
+    this.syncBackgroundUse();
+    this.notify();
+  }
+
+  private notify(): void {
+    this.activeSnapshots = [...this.calls.values()]
+      .filter((call) => call.isLive())
+      .map((call) => call.snapshot);
+    for (const listener of this.listeners) listener();
+  }
+
+  private syncBackgroundUse(): void {
+    const ids = new Set<EnvironmentId>();
+    for (const call of this.calls.values()) {
+      const environmentId = call.snapshot.environmentId;
+      if (call.isLive() && environmentId !== null) ids.add(environmentId);
+    }
+    const key = [...ids].sort().join("|");
+    if (key === this.backgroundKey) return;
+    this.backgroundKey = key;
+    setBackgroundUse(VOICE_CALL_BACKGROUND_KEY, [...ids]);
+  }
+
+  private findCallForTarget(target: VoiceCallStartTarget): ActiveVoiceCall | undefined {
+    for (const call of this.calls.values()) {
+      if (call.matchesTarget(target)) return call;
+    }
+    return undefined;
+  }
+
+  presentOwner(ownerKey: string): () => void {
+    this.presentedOwners.set(ownerKey, (this.presentedOwners.get(ownerKey) ?? 0) + 1);
+    for (const listener of this.presentationListeners) listener();
+    return () => {
+      const next = (this.presentedOwners.get(ownerKey) ?? 1) - 1;
+      if (next > 0) this.presentedOwners.set(ownerKey, next);
+      else this.presentedOwners.delete(ownerKey);
+      for (const listener of this.presentationListeners) listener();
+    };
+  }
+
+  readonly subscribePresentation = (listener: () => void): (() => void) => {
+    this.presentationListeners.add(listener);
+    return () => {
+      this.presentationListeners.delete(listener);
+    };
+  };
+
+  isOwnerPresented(ownerKey: string | null): boolean {
+    return ownerKey !== null && this.presentedOwners.has(ownerKey);
+  }
+
+  openCallThread(ownerKey: string): void {
+    this.calls.get(ownerKey)?.openCallThread();
+  }
+
+  adoptTarget(target: VoiceCallStartTarget): void {
+    let changed = false;
+    for (const call of new Set(this.calls.values())) {
+      if (!call.matchesTarget(target)) continue;
+      const previousKey = call.ownerKey;
+      call.adoptTarget(target);
+      const nextKey = call.snapshot.ownerKey ?? target.ownerKey;
+      if (nextKey !== previousKey) {
+        this.calls.delete(previousKey);
+        this.calls.set(nextKey, call);
+      }
+      changed = true;
+    }
+    this.syncDictation();
+    if (changed) this.notify();
+  }
+
+  async start(target: VoiceCallStartTarget): Promise<void> {
+    const existing = this.findCallForTarget(target);
+    if (existing) {
+      if (existing.isLive()) {
+        this.stop(existing.ownerKey);
+        return;
+      }
+      this.calls.delete(existing.ownerKey);
+    }
+
+    readAloudController.stop();
+    // A new call takes the microphone: every other live call stays alive but muted.
+    for (const call of this.calls.values()) {
+      if (!call.isLive()) continue;
+      call.clearDictationMute();
+      call.setMuted(true);
+    }
+
+    const call = new ActiveVoiceCall(this, this.audio, target);
+    this.calls.set(target.ownerKey, call);
+    this.syncBackgroundUse();
+    this.syncDictation();
+    this.notify();
+    await call.start();
+  }
+
+  stop(ownerKey: string): void {
+    const call = this.calls.get(ownerKey);
+    if (!call) return;
+    this.calls.delete(ownerKey);
+    call.stop();
+    this.syncBackgroundUse();
+    this.syncDictation();
+    this.notify();
+  }
+
+  dismissError(ownerKey: string): void {
+    const call = this.calls.get(ownerKey);
+    if (!call || call.isLive()) return;
+    this.calls.delete(ownerKey);
+    this.syncBackgroundUse();
+    this.notify();
+  }
+
+  /** Mutes/unmutes one call. Several calls may be unmuted together and share one microphone. */
+  toggleMute(ownerKey: string): void {
+    this.calls.get(ownerKey)?.toggleMute();
+  }
+
+  setSpeed(speed: number): void {
+    const current = getClientSettings().readAloud ?? DEFAULT_READ_ALOUD_SETTINGS;
+    void updateClientSettings({ readAloud: { ...current, speed } });
+    for (const call of this.calls.values()) call.setSpeed(speed);
+  }
+
+  /** Pass an owner to stop one call's speech, or omit it to stop every speaking call. */
+  interruptSpeech(ownerKey?: string): void {
+    if (ownerKey !== undefined) {
+      const call = this.calls.get(ownerKey);
+      if (call?.snapshot.status === "speaking") call.interruptSpeech();
+      return;
+    }
+    for (const call of this.calls.values()) {
+      if (call.snapshot.status === "speaking") call.interruptSpeech();
+    }
+  }
+
+  hasSpeakingCall(): boolean {
+    return [...this.calls.values()].some(
+      (call) => call.isLive() && call.snapshot.status === "speaking",
+    );
+  }
+
+  subscribeLevel(ownerKey: string, listener: () => void): () => void {
+    const call = this.calls.get(ownerKey);
+    if (!call) return () => {};
+    return call.subscribeLevel(listener);
+  }
+
+  getLevelHistory(ownerKey: string): Float32Array {
+    return this.calls.get(ownerKey)?.getLevelHistory() ?? SILENT_VOICE_CALL_LEVEL_HISTORY;
+  }
+
+  private syncDictation(): void {
+    const owners = activeVoiceInputOwnerKeys();
+    const active = owners.length > 0;
+    if (active && !this.dictationActive) {
+      for (const call of this.calls.values()) {
+        if (call.isLive()) call.muteByDictation();
+      }
+    }
+    this.dictationActive = active;
+    for (const call of this.calls.values()) {
+      call.setDictationHold(active && call.isDictationTarget(owners));
+    }
+    if (!active) {
+      for (const call of this.calls.values()) call.restoreDictationMute();
+    }
+  }
+}
+
 export const voiceCallController = new VoiceCallController();
+
+export function useVoiceCallSnapshot(ownerKey: string): VoiceCallSnapshot {
+  return useSyncExternalStore(voiceCallController.subscribe, () =>
+    voiceCallController.getSnapshotForOwner(ownerKey),
+  );
+}

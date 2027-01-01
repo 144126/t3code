@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { describe, expect, it } from "vite-plus/test";
 
+import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS } from "@t3tools/contracts/speech";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SpeechCleanupTagger from "./cleanup/CleanupTagger.ts";
 import {
@@ -36,6 +37,27 @@ function makePeelFixtureDir(): string {
   NodeFS.writeFileSync(NodePath.join(tempDir, "bpe.vocab"), "vocab");
   NodeFS.writeFileSync(NodePath.join(tempDir, "low-memory.cfg"), "EnableCpuMemArena=0\n");
   return tempDir;
+}
+
+function writeFakePeelPython(directory: string): string {
+  const script = NodePath.join(directory, "fake-peel-python");
+  NodeFS.writeFileSync(
+    script,
+    `#!/usr/bin/env python3
+import json, sys
+for line in sys.stdin:
+    try:
+        message = json.loads(line)
+    except Exception:
+        continue
+    if message.get("shutdown"):
+        break
+    text = "" if (message.get("ping") or message.get("warm")) else "heard"
+    print(json.dumps({"ok": True, "text": text}), flush=True)
+`,
+  );
+  NodeFS.chmodSync(script, 0o755);
+  return script;
 }
 
 describe("PeelSpeech", () => {
@@ -182,4 +204,107 @@ describe("PeelSpeech", () => {
       Effect.provide(layer),
     );
   });
+
+  it("keeps a dictation stream alive while concurrent batch transcriptions run", async () => {
+    const tempDir = makePeelFixtureDir();
+    const fakePython = writeFakePeelPython(tempDir);
+    try {
+      const model = await loadPeelSpeechModel({
+        modelDirectory: tempDir,
+        python: fakePython,
+      });
+      const transcribe = (pcm: Float32Array) =>
+        model.transcribe(pcm, { timestamps: "none" }, false);
+      try {
+        await model.begin({ timestamps: "none" }, false);
+        await model.feed(new Float32Array(RATE).fill(0.25));
+        expect((await transcribe(new Float32Array(RATE).fill(0.25))).text).toBe("heard");
+        const [first, second] = await Promise.all([
+          transcribe(new Float32Array(RATE).fill(0.25)),
+          transcribe(new Float32Array(RATE).fill(0.25)),
+        ]);
+        expect(first.text).toBe("heard");
+        expect(second.text).toBe("heard");
+        await model.feed(new Float32Array(RATE).fill(0.25));
+        expect(await model.finish()).toBe("heard");
+      } finally {
+        await model.dispose();
+      }
+    } finally {
+      NodeFS.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  effectIt.effect(
+    "lets Peel batch transcriptions run during a dictation stream and in parallel",
+    () => {
+      const tempDir = makePeelFixtureDir();
+      const fakePython = writeFakePeelPython(tempDir);
+      const previousDir = process.env.T3_PEEL_MODEL_DIR;
+      const previousPython = process.env.T3_PEEL_PYTHON;
+      process.env.T3_PEEL_MODEL_DIR = tempDir;
+      process.env.T3_PEEL_PYTHON = fakePython;
+
+      const store = Layer.succeed(
+        SpeechModelStore.SpeechModelStore,
+        SpeechModelStore.SpeechModelStore.of({
+          isReady: () => Effect.succeed(false),
+          installedPath: () => Effect.undefined,
+          download: () => Effect.succeed(""),
+          link: () => Effect.succeed([]),
+          linkedFrom: () => Effect.undefined,
+          remove: () => Effect.void,
+        }),
+      );
+      const cleanupTagger = Layer.succeed(
+        SpeechCleanupTagger.SpeechCleanupTagger,
+        SpeechCleanupTagger.SpeechCleanupTagger.of({
+          clean: () => Effect.undefined,
+          release: Effect.void,
+        }),
+      );
+      const layer = SpeechService.layer.pipe(
+        Layer.provide(store),
+        Layer.provide(cleanupTagger),
+        Layer.provideMerge(ServerSettings.layerTest({ speechModelId: PEEL_SPEECH_MODEL_ID })),
+        Layer.provide(NodeServices.layer),
+      );
+      const pcm16 = new Uint8Array(new Int16Array(RATE).fill(1000).buffer);
+
+      return Effect.gen(function* () {
+        const speech = yield* SpeechService.SpeechService;
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const stream = yield* speech.startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, {
+              audioEncoding: "pcm16",
+              partialText: false,
+            });
+            yield* stream.feed(pcm16);
+            const [first, second] = yield* Effect.all(
+              [
+                speech.transcribe(pcm16, DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, "pcm16"),
+                speech.transcribe(pcm16, DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, "pcm16"),
+              ],
+              { concurrency: "unbounded" },
+            );
+            expect(first).toBe("heard");
+            expect(second).toBe("heard");
+            yield* stream.feed(pcm16);
+            expect(yield* stream.finish).toBe("heard");
+          }),
+        );
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            if (previousDir === undefined) delete process.env.T3_PEEL_MODEL_DIR;
+            else process.env.T3_PEEL_MODEL_DIR = previousDir;
+            if (previousPython === undefined) delete process.env.T3_PEEL_PYTHON;
+            else process.env.T3_PEEL_PYTHON = previousPython;
+            NodeFS.rmSync(tempDir, { recursive: true, force: true });
+          }),
+        ),
+        Effect.provide(layer),
+      );
+    },
+  );
 });

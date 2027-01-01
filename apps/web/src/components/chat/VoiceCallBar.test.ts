@@ -15,6 +15,7 @@ const baseSnapshot: VoiceCallSnapshot = {
   environmentId: null,
   threadTitle: "Test",
   muted: false,
+  dictationHeld: false,
   startedAt: 1000,
   lastHeardText: null,
   error: null,
@@ -41,6 +42,12 @@ describe("VoiceCallBar helpers", () => {
     expect(
       resolveVoiceCallStatusLabel({ ...baseSnapshot, status: "listening", muted: true }, gt),
     ).toBe("Muted");
+    expect(
+      resolveVoiceCallStatusLabel(
+        { ...baseSnapshot, status: "listening", muted: false, dictationHeld: true },
+        gt,
+      ),
+    ).toBe("Paused");
     expect(resolveVoiceCallStatusLabel({ ...baseSnapshot, status: "user-speaking" }, gt)).toBe(
       "Hearing you",
     );

@@ -41,104 +41,102 @@ export function GlobalVoiceInputIndicator({ hidden = false }: { hidden?: boolean
       : (resolveSpeechPresentation(state, null, m).status ?? "");
 
   return (
-    <div className="pointer-events-none fixed inset-x-0 top-3 z-100 flex justify-center px-4">
-      <div
-        className={cn(
-          VOICE_LEVEL_PILL_SURFACE,
-          "pointer-events-auto flex max-w-full items-center gap-1 rounded-full p-0.5 [-webkit-app-region:no-drag]",
-          // Drops into place from the top of the window, as the composer's capsule rises.
-          "origin-top transition-[opacity,translate,scale] duration-260 ease-out starting:-translate-y-[3px] starting:scale-94 starting:opacity-0 motion-reduce:transition-none",
-        )}
-      >
-        {state.phase === "error" ? (
-          <Button
-            type="button"
-            size="sm-pill"
-            variant="ghost"
-            disabled={!target.open}
-            onClick={() => target.open?.()}
-            className="min-w-0 shrink"
-          >
-            <span className="truncate" dir={textDirection(threadLabel)}>
-              {threadLabel}
-            </span>
-          </Button>
-        ) : (
-          // The level is the whole face of the pill, drawn as the composer's but shorter, so it
-          // clears the header; the thread it records into is its tooltip.
-          <SharedTooltipTrigger
-            render={
-              <Button
-                type="button"
-                size="sm-pill"
-                variant="ghost"
-                disabled={!target.open}
-                onClick={() => target.open?.()}
-                className="shrink-0"
-              />
-            }
-            label={threadLabel}
-          >
-            <span className="sr-only">{threadLabel}</span>
-            <VoiceLevelLine
-              subscribe={session.subscribeLevel}
-              history={session.getLevelHistory()}
-              fadeEdges="symmetric"
-              className={cn(VOICE_LEVEL_PILL_METER, "w-28 text-foreground")}
+    <div
+      className={cn(
+        VOICE_LEVEL_PILL_SURFACE,
+        "pointer-events-auto flex max-w-full items-center gap-1 rounded-full p-0.5 [-webkit-app-region:no-drag]",
+        // Drops into place from the top of the window, as the composer's capsule rises.
+        "origin-top transition-[opacity,translate,scale] duration-260 ease-out starting:-translate-y-[3px] starting:scale-94 starting:opacity-0 motion-reduce:transition-none",
+      )}
+    >
+      {state.phase === "error" ? (
+        <Button
+          type="button"
+          size="sm-pill"
+          variant="ghost"
+          disabled={!target.open}
+          onClick={() => target.open?.()}
+          className="min-w-0 shrink"
+        >
+          <span className="truncate" dir={textDirection(threadLabel)}>
+            {threadLabel}
+          </span>
+        </Button>
+      ) : (
+        // The level is the whole face of the pill, drawn as the composer's but shorter, so it
+        // clears the header; the thread it records into is its tooltip.
+        <SharedTooltipTrigger
+          render={
+            <Button
+              type="button"
+              size="sm-pill"
+              variant="ghost"
+              disabled={!target.open}
+              onClick={() => target.open?.()}
+              className="shrink-0"
             />
-          </SharedTooltipTrigger>
-        )}
-        {heardNothing ? (
-          <span role="status" className="px-3 text-sm text-muted-foreground">
-            {gt`No speech heard`}
-          </span>
-        ) : state.phase === "error" ? (
-          <VoiceInputErrorPill
-            error={state.error}
-            errorAction={
-              target.attachRecording && state.errorAction === "retry" ? null : state.errorAction
-            }
-            errorCode={state.errorCode}
-            onRetry={() => void session.start(target)}
-            onDismiss={() => session.cancel()}
+          }
+          label={threadLabel}
+        >
+          <span className="sr-only">{threadLabel}</span>
+          <VoiceLevelLine
+            subscribe={session.subscribeLevel}
+            history={session.getLevelHistory()}
+            fadeEdges="symmetric"
+            className={cn(VOICE_LEVEL_PILL_METER, "w-28 text-foreground")}
           />
-        ) : recording ? (
-          <SharedTooltipTrigger
-            render={
-              <Button
-                type="button"
-                size="icon-sm-pill"
-                variant="ghost"
-                aria-label={gt`Stop voice input`}
-                onClick={() => void session.stop()}
-                className="shrink-0"
-              />
-            }
-            label={gt`Stop voice input`}
-          >
-            <StopGlyph />
-          </SharedTooltipTrigger>
-        ) : (
-          <span
-            role="status"
-            aria-label={status}
-            className="flex size-8 shrink-0 items-center justify-center sm:size-7"
-          >
-            <Spinner aria-hidden size="sm" tone="muted" />
-          </span>
-        )}
-        {state.phase === "post-processing" ? (
-          <Button
-            type="button"
-            size="sm-pill"
-            variant="ghost"
-            onClick={() => session.skipPostProcessing()}
-            className="shrink-0"
-          >
-            {gt({ context: "verb, skips cleaning up the transcript" })`Skip`}
-          </Button>
-        ) : null}
-      </div>
+        </SharedTooltipTrigger>
+      )}
+      {heardNothing ? (
+        <span role="status" className="px-3 text-sm text-muted-foreground">
+          {gt`No speech heard`}
+        </span>
+      ) : state.phase === "error" ? (
+        <VoiceInputErrorPill
+          error={state.error}
+          errorAction={
+            target.attachRecording && state.errorAction === "retry" ? null : state.errorAction
+          }
+          errorCode={state.errorCode}
+          onRetry={() => void session.start(target)}
+          onDismiss={() => session.cancel()}
+        />
+      ) : recording ? (
+        <SharedTooltipTrigger
+          render={
+            <Button
+              type="button"
+              size="icon-sm-pill"
+              variant="ghost"
+              aria-label={gt`Stop voice input`}
+              onClick={() => void session.stop()}
+              className="shrink-0"
+            />
+          }
+          label={gt`Stop voice input`}
+        >
+          <StopGlyph />
+        </SharedTooltipTrigger>
+      ) : (
+        <span
+          role="status"
+          aria-label={status}
+          className="flex size-8 shrink-0 items-center justify-center sm:size-7"
+        >
+          <Spinner aria-hidden size="sm" tone="muted" />
+        </span>
+      )}
+      {state.phase === "post-processing" ? (
+        <Button
+          type="button"
+          size="sm-pill"
+          variant="ghost"
+          onClick={() => session.skipPostProcessing()}
+          className="shrink-0"
+        >
+          {gt({ context: "verb, skips cleaning up the transcript" })`Skip`}
+        </Button>
+      ) : null}
     </div>
   );
 }

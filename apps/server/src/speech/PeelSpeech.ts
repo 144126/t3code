@@ -717,7 +717,7 @@ export async function loadPeelSpeechModel(input: {
       await worker.ping();
     },
     transcribe: async (pcm) => {
-      close();
+      // Batch calls share the worker's serialized queue; leave any active dictation stream intact.
       const parts: string[] = [];
       for (const piece of peelBatchPieces(pcm)) {
         if (piece.length === 0) continue;
