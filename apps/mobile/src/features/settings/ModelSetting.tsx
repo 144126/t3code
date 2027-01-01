@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { type StaticScreenProps, useNavigation } from "@react-navigation/native";
 import {
+  describeFallbackModelsSetting,
   describeModelSetting,
   type ModelSettingKey,
   offersPickedModel,
@@ -27,7 +28,7 @@ import {
 import { useScopedSettingsTargets } from "./useScopedSettingsTargets";
 import { useSettingsWriter } from "./useSettingsWriter";
 
-function useModelSettingTargets(targets: readonly ScopedMobileSettingsTarget[]) {
+export function useModelSettingTargets(targets: readonly ScopedMobileSettingsTarget[]) {
   const configs = useAtomValue(environmentServerConfigsAtom);
   return targets.map(({ environment, projectId, settings }) => ({
     environmentId: environment.environmentId,
@@ -61,6 +62,27 @@ export function ModelSettingRow(props: {
       {...(note === null ? {} : { description: note, oneLine: true })}
       disabled={props.disabled}
       onPress={() => navigation.navigate("SettingsModel", { setting: props.setting })}
+    />
+  );
+}
+
+/** Row on Settings -> Threads showing the fallback model summary and opening the full order screen. */
+export function FallbackModelsSettingRow(props: {
+  readonly targets: readonly ScopedMobileSettingsTarget[];
+  readonly disabled: boolean;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const navigation = useNavigation();
+  const { value, note } = describeFallbackModelsSetting(useModelSettingTargets(props.targets), m);
+  return (
+    <ListRow
+      icon="arrow.triangle.2.circlepath"
+      label={gt`Fallback models`}
+      detail={value}
+      {...(note === null ? {} : { description: note, oneLine: true })}
+      disabled={props.disabled}
+      onPress={() => navigation.navigate("SettingsFallbackModels")}
     />
   );
 }

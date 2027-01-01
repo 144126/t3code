@@ -2,7 +2,6 @@ import { useAtomValue } from "@effect/atom-react";
 import { type StaticScreenProps, useNavigation } from "@react-navigation/native";
 import {
   appendFallbackModel,
-  describeFallbackModelsSetting,
   describeModelSelection,
   fallbackModelPatch,
   modelChainEntryKeys,
@@ -41,49 +40,14 @@ import { buildModelOptions, groupByProvider } from "../../lib/modelOptions";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { ThreadSwipeable } from "../home/thread-swipe-actions";
 import { ThreadSettingsPickerScreen } from "../threads/ThreadSettingsSheet";
+import { useModelSettingTargets } from "./ModelSetting";
 import { SettingsDragHandle } from "./components/SettingsDragHandle";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
-import {
-  managedSettingReason,
-  planServerSettingsWrites,
-  type ScopedMobileSettingsTarget,
-} from "./settings-scoped-server";
+import { managedSettingReason, planServerSettingsWrites } from "./settings-scoped-server";
 import { useScopedSettingsTargets } from "./useScopedSettingsTargets";
 import { useSettingsWriter } from "./useSettingsWriter";
-
-function useModelSettingTargets(targets: readonly ScopedMobileSettingsTarget[]) {
-  const configs = useAtomValue(environmentServerConfigsAtom);
-  return targets.map(({ environment, projectId, settings }) => ({
-    environmentId: environment.environmentId,
-    label: environment.label,
-    projectId,
-    settings,
-    providers: configs.get(environment.environmentId)?.providers ?? null,
-  }));
-}
-
-/** Row on Settings -> Threads showing the fallback model summary and opening the full order screen. */
-export function FallbackModelsSettingRow(props: {
-  readonly targets: readonly ScopedMobileSettingsTarget[];
-  readonly disabled: boolean;
-}) {
-  const gt = useGT();
-  const m = useMessages();
-  const navigation = useNavigation();
-  const { value, note } = describeFallbackModelsSetting(useModelSettingTargets(props.targets), m);
-  return (
-    <ListRow
-      icon="arrow.triangle.2.circlepath"
-      label={gt`Fallback models`}
-      detail={value}
-      {...(note === null ? {} : { description: note, oneLine: true })}
-      disabled={props.disabled}
-      onPress={() => navigation.navigate("SettingsFallbackModels")}
-    />
-  );
-}
 
 /** Manages the ordered list of default + fallback models (model + effort pairs) on mobile. */
 export function SettingsFallbackModelsRouteScreen() {

@@ -57,8 +57,7 @@ import {
 } from "./components/SourceControlWritingSections";
 import { InstructionsSheet } from "./InstructionsSheet";
 import { SettingsProjectOverridesSection } from "./components/SettingsProjectOverridesSection";
-import { ModelSettingRow } from "./ModelSetting";
-import { FallbackModelsSettingRow } from "./SettingsFallbackModelsRouteScreen";
+import { FallbackModelsSettingRow, ModelSettingRow } from "./ModelSetting";
 import { SaveTextsOnLeave, useWorktreeTexts } from "./useWorktreeTexts";
 import {
   BRANCH_NAMING_CHOICES,
