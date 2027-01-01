@@ -17,6 +17,7 @@ import {
   DEFAULT_SERVER_SETTINGS,
   keepUnknownOverrideKeys,
   ProjectSettingsOverrides,
+  resolveFallbackModelSelections,
   resolveProviderInstanceEnabled,
   ResponseStreamingMode,
   ServerSettings,
@@ -294,12 +295,17 @@ export function applyProviderInstanceMutation(
   }
   const { [mutation.instanceId]: _preferences, ...providerModelPreferences } =
     settings.providerModelPreferences ?? {};
+  const remainingFallbacks = resolveFallbackModelSelections(settings).filter(
+    (selection) => !names(selection),
+  );
   const cleared = Object.fromEntries(
     NULLABLE_MODEL_SELECTION_KEYS.flatMap((key) => (names(settings[key]) ? [[key, null]] : [])),
   );
   return {
     ...settings,
     ...cleared,
+    fallbackModelSelection: remainingFallbacks[0] ?? null,
+    fallbackModelSelections: remainingFallbacks,
     providerInstances,
     projectSettingsOverrides,
     favorites:
@@ -1059,6 +1065,7 @@ const ATOMIC_SETTINGS_KEYS: ReadonlySet<string> = new Set([
   "reviewGuideModelSelection",
   "textGenerationModelSelection",
   "fallbackModelSelection",
+  "fallbackModelSelections",
   "pullRequestMergeMethod",
   // Empty by default, these hold one whole value, which a managed policy can default.
   ...Object.entries(DEFAULT_SERVER_SETTINGS).flatMap(([key, value]) =>
@@ -1359,6 +1366,9 @@ const make = Effect.gen(function* () {
     // it to `idleCompaction`, so that switch goes to clients as a boolean. The
     // defaults gain the field too, which tells clients this server reads modes.
     settings = withIdleCompaction(settings, globalIdleCompaction(settings));
+    if (settings.fallbackModelSelections.length === 0 && settings.fallbackModelSelection !== null) {
+      settings = { ...settings, fallbackModelSelections: [settings.fallbackModelSelection] };
+    }
 
     // A file that failed to decode must stay on disk for the user to repair.
     const settingsFileTrusted = Option.isNone(parseFailure);

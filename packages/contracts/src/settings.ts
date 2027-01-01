@@ -1626,6 +1626,10 @@ export const ServerSettings = Schema.Struct({
   fallbackModelSelection: Schema.NullOr(ModelSelection).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
+  /** Ordered fallback models tried after `defaultModelSelection`; index 0 mirrors `fallbackModelSelection`. */
+  fallbackModelSelections: Schema.Array(ModelSelection).pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
   defaultRuntimeMode: RuntimeMode.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_RUNTIME_MODE)),
   ),
@@ -1841,6 +1845,16 @@ export const ServerSettings = Schema.Struct({
 export type ServerSettings = typeof ServerSettings.Type;
 
 export const DEFAULT_SERVER_SETTINGS: ServerSettings = Schema.decodeSync(ServerSettings)({});
+
+/** Ordered fallback models tried after the default model, reading the legacy single slot if needed. */
+export function resolveFallbackModelSelections(
+  settings: Partial<Pick<ServerSettings, "fallbackModelSelection" | "fallbackModelSelections">>,
+): ReadonlyArray<ModelSelection> {
+  if (settings.fallbackModelSelections && settings.fallbackModelSelections.length > 0) {
+    return settings.fallbackModelSelections;
+  }
+  return settings.fallbackModelSelection ? [settings.fallbackModelSelection] : [];
+}
 
 /**
  * Full settings as a server sends them. Servers older than prompt suggestions omit that key and
@@ -2428,6 +2442,7 @@ export const ServerSettingsPatch = Schema.Struct({
   defaultModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   defaultRuntimeMode: Schema.optionalKey(RuntimeMode),
   fallbackModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
+  fallbackModelSelections: Schema.optionalKey(Schema.Array(ModelSelection)),
   /** Replaces each project's override set; null removes it. Omitted providerInstances retains its stored value. */
   projectSettingsOverrides: Schema.optionalKey(
     Schema.Record(

@@ -58,6 +58,7 @@ import {
 import { InstructionsSheet } from "./InstructionsSheet";
 import { SettingsProjectOverridesSection } from "./components/SettingsProjectOverridesSection";
 import { ModelSettingRow } from "./ModelSetting";
+import { FallbackModelsSettingRow } from "./SettingsFallbackModelsRouteScreen";
 import { SaveTextsOnLeave, useWorktreeTexts } from "./useWorktreeTexts";
 import {
   BRANCH_NAMING_CHOICES,
@@ -488,12 +489,13 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     managed(
                       "defaultModelSelection",
                       "fallbackModelSelection",
+                      "fallbackModelSelections",
                       "defaultThreadEnvMode",
                       "defaultRuntimeMode",
                     ) ??
                     (projectSelected
                       ? undefined
-                      : gt`The fallback is used when the model's provider is out of usage.`)
+                      : gt`Tried in order for new threads when a model is out of usage or unavailable.`)
                   }
                 >
                   <ModelSettingRow
@@ -504,12 +506,12 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     disabled={disabledFor("defaultModelSelection")}
                   />
                   {projectSelected ? null : (
-                    <ModelSettingRow
-                      icon="arrow.triangle.2.circlepath"
-                      setting="fallbackModelSelection"
-                      label={gt`Fallback model`}
+                    <FallbackModelsSettingRow
                       targets={displayTargets}
-                      disabled={disabledFor("fallbackModelSelection")}
+                      disabled={
+                        disabledFor("fallbackModelSelection") ||
+                        disabledFor("fallbackModelSelections")
+                      }
                     />
                   )}
                   {choiceRow("defaultThreadEnvMode", "folder", gt`Workspace`, WORKSPACE_CHOICES)}

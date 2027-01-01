@@ -485,6 +485,27 @@ export function makeManagedSettings(
   const lockedPaths = locks.map((entry) => entry.path);
   const idleCompactionLocked = lockedPaths.includes("idleCompaction");
   const startupLocked = lockedPaths.includes("eagerMcpServers");
+  const fallbackSingleLocked = locks.find((entry) => entry.path === "fallbackModelSelection");
+  const fallbackListLocked = locks.find((entry) => entry.path === "fallbackModelSelections");
+  const fallbackSingleDefault = defaults.find((entry) => entry.path === "fallbackModelSelection");
+  const fallbackListDefault = defaults.find((entry) => entry.path === "fallbackModelSelections");
+  const syncFallbackModels = (
+    settings: ServerSettings,
+    mode: { readonly preferSingle: boolean; readonly preferList: boolean },
+  ): ServerSettings => {
+    if (mode.preferSingle && !mode.preferList) {
+      const list =
+        settings.fallbackModelSelection === null ? [] : [settings.fallbackModelSelection];
+      return { ...settings, fallbackModelSelections: list };
+    }
+    if (mode.preferList && !mode.preferSingle) {
+      return {
+        ...settings,
+        fallbackModelSelection: settings.fallbackModelSelections[0] ?? null,
+      };
+    }
+    return settings;
+  };
   const lockCache = new WeakMap<ServerSettings, ServerSettings>();
 
   const applyLocks = (current: ServerSettings): ServerSettings => {
@@ -505,7 +526,11 @@ export function makeManagedSettings(
               encodeSettings(current),
             ),
           );
-    const synced = idleCompactionLocked ? syncIdleCompaction(locked) : locked;
+    const syncedIdle = idleCompactionLocked ? syncIdleCompaction(locked) : locked;
+    const synced = syncFallbackModels(syncedIdle, {
+      preferSingle: fallbackSingleLocked !== undefined,
+      preferList: fallbackListLocked !== undefined,
+    });
     const derived = startupLocked ? withoutProjectStartupChoices(synced) : synced;
     const result =
       maxRuntimeMode === undefined ? derived : clampDefaultRuntimeModes(derived, maxRuntimeMode);
@@ -515,6 +540,25 @@ export function makeManagedSettings(
 
   const vetWrite: ManagedSettings["vetWrite"] = (current, next, patch) => {
     if (locks.length === 0) return { _tag: "Allowed", settings: next };
+    if (fallbackSingleLocked !== undefined && fallbackListLocked === undefined) {
+      const lockedSingle = getPath(decoded.value, fallbackSingleLocked.segments);
+      const lockedList = lockedSingle == null ? [] : [lockedSingle];
+      const patchFallbacks = getPath(patch, ["fallbackModelSelections"]);
+      if (patchFallbacks !== undefined && !matchesLock(patchFallbacks, lockedList)) {
+        return { _tag: "Locked", path: "fallbackModelSelection" };
+      }
+    }
+    if (fallbackListLocked !== undefined && fallbackSingleLocked === undefined) {
+      const lockedList = getPath(
+        decoded.value,
+        fallbackListLocked.segments,
+      ) as ReadonlyArray<unknown>;
+      const lockedSingle = lockedList[0] ?? null;
+      const patchFallback = getPath(patch, ["fallbackModelSelection"]);
+      if (patchFallback !== undefined && !matchesLock(patchFallback, lockedSingle)) {
+        return { _tag: "Locked", path: "fallbackModelSelections" };
+      }
+    }
     const before = encodeSettings(current);
     const after = encodeSettings(next);
     const changed = lockEntries.find(
@@ -601,19 +645,63 @@ export function makeManagedSettings(
           return restoredPaths(isAtomic).reduce<unknown>(restore, stripped);
         };
 
+  const defaultSettings = syncFallbackModels(
+    syncIdleCompaction(
+      decodeSettings(
+        defaults.reduce<unknown>(
+          (tree, entry) => setPath(tree, entry.segments, entry.value),
+          builtIn,
+        ),
+      ),
+    ),
+    {
+      preferSingle: fallbackSingleDefault !== undefined,
+      preferList: fallbackListDefault !== undefined,
+    },
+  );
+  const syncedDefaultsTree = (() => {
+    if (!isRecord(defaultsTree)) return defaultsTree;
+    if (fallbackSingleDefault !== undefined && fallbackListDefault === undefined) {
+      return {
+        ...defaultsTree,
+        fallbackModelSelections:
+          fallbackSingleDefault.value === null ? [] : [fallbackSingleDefault.value],
+      };
+    }
+    if (fallbackListDefault !== undefined && fallbackSingleDefault === undefined) {
+      const list = Array.isArray(fallbackListDefault.value) ? fallbackListDefault.value : [];
+      return {
+        ...defaultsTree,
+        fallbackModelSelection: list[0] ?? null,
+      };
+    }
+    return defaultsTree;
+  })();
+
   return {
     _tag: "Valid",
     settings: {
       keepStored,
-      withDefaults: (persisted) => fillMissing(persisted, withoutLegacyChoices(persisted)),
-      defaults: syncIdleCompaction(
-        decodeSettings(
-          defaults.reduce<unknown>(
-            (tree, entry) => setPath(tree, entry.segments, entry.value),
-            builtIn,
-          ),
-        ),
-      ),
+      withDefaults: (persisted) => {
+        if (!isRecord(persisted) || !isRecord(syncedDefaultsTree)) {
+          return fillMissing(persisted, withoutLegacyChoices(persisted));
+        }
+        const tree = { ...syncedDefaultsTree };
+        // Respect a user's stored choice in either legacy or new fallback key before policy defaults fill it.
+        if (
+          persisted.fallbackModelSelection !== undefined ||
+          persisted.fallbackModelSelections !== undefined
+        ) {
+          delete tree.fallbackModelSelection;
+          delete tree.fallbackModelSelections;
+        }
+        for (const [legacy, source] of DERIVED_FROM) {
+          if (persisted[legacy] !== undefined && persisted[source] === undefined)
+            delete tree[source];
+        }
+        return fillMissing(persisted, tree);
+      },
+      defaults: defaultSettings,
       applyLocks,
       vetWrite,
       lockedPaths,

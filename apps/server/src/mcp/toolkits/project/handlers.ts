@@ -17,6 +17,7 @@ import {
 } from "@t3tools/contracts/orchestratorMcp";
 import type { Project as ProjectRecord } from "@t3tools/contracts/project";
 import type { ServerProvider } from "@t3tools/contracts/server";
+import { resolveFallbackModelSelections } from "@t3tools/contracts/settings";
 import { T3_PROJECT_FILE_NAME } from "@t3tools/contracts/t3ProjectFile";
 import type { TaskFolderError } from "@t3tools/contracts/workspaceFolders";
 import type * as Tool from "effect/ai/Tool";
@@ -581,10 +582,11 @@ const launchesThread = McpToolAccess.startsThreads(
                 projectId,
                 models.settings.defaultModelSelection,
               ),
-              fallbackSelection: replaceHiddenModel(
-                models,
-                projectId,
-                models.settings.fallbackModelSelection,
+              fallbackSelections: resolveFallbackModelSelections(models.settings).flatMap(
+                (selection) => {
+                  const resolved = replaceHiddenModel(models, projectId, selection);
+                  return resolved === null ? [] : [resolved];
+                },
               ),
               ...models,
               projectId,

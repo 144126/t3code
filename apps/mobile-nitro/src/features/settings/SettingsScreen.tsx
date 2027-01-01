@@ -394,6 +394,8 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`auto-settle`,
             msg({ context: "settings search keyword" })`default model`,
             msg({ context: "settings search keyword" })`fallback model`,
+            msg({ context: "settings search keyword" })`fallback models`,
+            msg({ context: "settings search keyword" })`fallback order`,
             msg({ context: "settings search keyword" })`thread titles`,
             msg({ context: "settings search keyword" })`new projects`,
             msg("Base folder"),

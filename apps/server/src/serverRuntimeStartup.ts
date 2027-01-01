@@ -8,10 +8,12 @@ import { sendingTelemetryTier } from "@t3tools/contracts/server";
 import {
   DEFAULT_AUTOMATIC_GIT_FETCH_INTERVAL,
   DEFAULT_SERVER_SETTINGS,
+  resolveFallbackModelSelections,
   resolveProviderInstanceEnabled,
 } from "@t3tools/contracts/settings";
 import { replaceHiddenModel } from "@t3tools/shared/listedModels";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import * as Cause from "effect/Cause";
 import * as Console from "effect/Console";
 import * as Clock from "effect/Clock";
@@ -384,20 +386,33 @@ const resolveAutoBootstrapWelcomeTargets = Effect.gen(function* () {
       const serverSettings = yield* ServerSettings.ServerSettingsService;
       const settings = yield* serverSettings.getSettings;
       const providers = yield* (yield* ProviderRegistry.ProviderRegistry).getProviders;
+      const projectSettings = resolveProjectSettings(settings, project.id, project).settings;
+      const defaultSelection = replaceHiddenModel(
+        { settings, providers },
+        project.id,
+        projectSettings.defaultModelSelection,
+      );
+      const fallbackSelections = resolveFallbackModelSelections(settings).flatMap((selection) => {
+        const resolved = replaceHiddenModel({ settings, providers }, project.id, selection);
+        return resolved === null ? [] : [resolved];
+      });
+      const resolvedWelcomeModel =
+        resolveNewThreadModelSelection({
+          defaultSelection,
+          fallbackSelections,
+          providers,
+          settings,
+          projectId: project.id,
+          now: DateTime.toEpochMillis(yield* DateTime.now),
+        }).selection ?? threadModelSelection;
       const launched = yield* threadLaunch
         .launch({
           commandId: CommandId.make(yield* randomUUID),
           projectId: project.id,
           title: "New thread",
-          modelSelection:
-            replaceHiddenModel(
-              { settings, providers },
-              project.id,
-              resolveProjectSettings(settings, project.id, project).settings.defaultModelSelection,
-            ) ?? threadModelSelection,
+          modelSelection: resolvedWelcomeModel,
           interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
-          runtimeMode: resolveProjectSettings(settings, project.id, project).settings
-            .defaultRuntimeMode,
+          runtimeMode: projectSettings.defaultRuntimeMode,
           workspaceStrategy: { type: "root" },
           createdBy: "system",
           creationSource: "server",

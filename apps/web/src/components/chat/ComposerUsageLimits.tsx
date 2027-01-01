@@ -89,6 +89,7 @@ export function modelFallbackBannerItem(
     defaultProviderName,
     defaultModelName,
     resetsAt,
+    reason = "usage_limit",
     timestampFormat,
     onUseDefault,
     onDismiss,
@@ -97,6 +98,7 @@ export function modelFallbackBannerItem(
     readonly defaultProviderName: string;
     readonly defaultModelName: string;
     readonly resetsAt: string | null;
+    readonly reason?: "usage_limit" | "unavailable";
     readonly timestampFormat: TimestampFormat;
     readonly onUseDefault: () => void;
     readonly onDismiss: () => void;
@@ -108,19 +110,22 @@ export function modelFallbackBannerItem(
     variant: "info",
     icon: <GaugeIcon />,
     title: resolve(msg`Using ${{ model: fallbackModelName }}`),
-    description: resetsAt
-      ? resolve(
-          msg`${{ provider: defaultProviderName }} is out of usage · resets ${{
-            time: formatUpcomingTimestamp(
-              resetsAt,
-              timestampFormat,
-              Date.now(),
-              undefined,
-              resolve,
-            ),
-          }}`,
-        )
-      : resolve(msg`${{ provider: defaultProviderName }} is out of usage`),
+    description:
+      reason === "unavailable"
+        ? resolve(msg`${{ provider: defaultProviderName }} is unavailable`)
+        : resetsAt
+          ? resolve(
+              msg`${{ provider: defaultProviderName }} is out of usage · resets ${{
+                time: formatUpcomingTimestamp(
+                  resetsAt,
+                  timestampFormat,
+                  Date.now(),
+                  undefined,
+                  resolve,
+                ),
+              }}`,
+            )
+          : resolve(msg`${{ provider: defaultProviderName }} is out of usage`),
     actions: (
       <Button size="xs" variant="ghost" onClick={onUseDefault}>
         {resolve(msg`Use ${{ model: defaultModelName }}`)}

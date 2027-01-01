@@ -70,6 +70,7 @@ import {
   useSettingsScopeFilter,
 } from "./EnvironmentPicker.tsx";
 import { type KeepsSetting, ModelSettingRow } from "./ModelSettingRow.tsx";
+import { FallbackModelsSettingRow } from "./FallbackModelsScreen.tsx";
 import {
   clampAutoSettleDays,
   managedSettingReason,
@@ -702,22 +703,28 @@ export function ServerSettingsScreen() {
                 managed(
                   "defaultModelSelection",
                   "fallbackModelSelection",
+                  "fallbackModelSelections",
                   "defaultThreadEnvMode",
                   "defaultRuntimeMode",
                 ) ??
                   (projectSelected
                     ? undefined
-                    : m(msg("The fallback is used when the model's provider is out of usage."))),
+                    : m(
+                        msg(
+                          "Tried in order for new threads when a model is out of usage or unavailable.",
+                        ),
+                      )),
               )}
             >
               {modelRow("defaultModelSelection", "brain", m(msg("Model")))}
-              {projectSelected
-                ? null
-                : modelRow(
-                    "fallbackModelSelection",
-                    "arrow.triangle.2.circlepath",
-                    m(msg("Fallback model")),
-                  )}
+              {projectSelected ? null : (
+                <FallbackModelsSettingRow
+                  targets={displayTargets}
+                  disabled={
+                    disabledFor("fallbackModelSelection") || disabledFor("fallbackModelSelections")
+                  }
+                />
+              )}
               {choiceRow("defaultThreadEnvMode", "folder", m(msg("Workspace")), WORKSPACE_CHOICES)}
               {choiceRow(
                 "defaultRuntimeMode",

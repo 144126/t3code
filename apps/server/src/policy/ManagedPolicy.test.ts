@@ -25,6 +25,7 @@ import { disallowedDriverReason, providerHostEnvironment } from "./managedProvid
 import { listManageableSettings } from "./managedSettings.ts";
 
 const layerPolicy = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.layer);
+const decodeServerSettings = Schema.decodeUnknownEffect(ServerSettings);
 
 it.layer(layerPolicy)("ManagedPolicy.load", (it) => {
   const loadFrom = (contents: string | undefined) =>
@@ -124,6 +125,64 @@ it.layer(layerPolicy)("ManagedPolicy.load", (it) => {
         "Allowed",
       );
     }),
+  );
+
+  it.effect(
+    "enforces legacy fallbackModelSelection locks and defaults on fallbackModelSelections",
+    () =>
+      Effect.gen(function* () {
+        const m1 = { instanceId: ProviderInstanceId.make("claudeAgent"), model: "opus" };
+        const m2 = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.1-sol" };
+        const lockedOff = yield* loadFrom(
+          JSON.stringify({
+            schemaVersion: 1,
+            organization: "Example Corp",
+            settings: { fallbackModelSelection: { value: null, locked: true } },
+          }),
+        );
+        const saved = {
+          ...DEFAULT_SERVER_SETTINGS,
+          fallbackModelSelection: m1,
+          fallbackModelSelections: [m1, m2],
+        };
+        const effectiveOff = lockedOff.settings.applyLocks(saved);
+        assert.isNull(effectiveOff.fallbackModelSelection);
+        assert.deepEqual(effectiveOff.fallbackModelSelections, []);
+        assert.deepEqual(
+          lockedOff.settings.vetWrite(effectiveOff, saved, {
+            fallbackModelSelections: [m1, m2],
+          }),
+          { _tag: "Locked", path: "fallbackModelSelection" },
+        );
+
+        const listLocked = yield* loadFrom(
+          JSON.stringify({
+            schemaVersion: 1,
+            organization: "Example Corp",
+            settings: { fallbackModelSelections: { value: [m1], locked: true } },
+          }),
+        );
+        const effectiveList = listLocked.settings.applyLocks(DEFAULT_SERVER_SETTINGS);
+        assert.deepEqual(effectiveList.fallbackModelSelection, m1);
+        assert.deepEqual(effectiveList.fallbackModelSelections, [m1]);
+        assert.deepEqual(
+          listLocked.settings.vetWrite(effectiveList, saved, {
+            fallbackModelSelection: m2,
+          }),
+          { _tag: "Locked", path: "fallbackModelSelections" },
+        );
+
+        const defaultPolicy = yield* loadFrom(
+          JSON.stringify({
+            schemaVersion: 1,
+            organization: "Example Corp",
+            settings: { fallbackModelSelection: { value: m1, locked: false } },
+          }),
+        );
+        assert.deepEqual(defaultPolicy.settings.defaults.fallbackModelSelections, [m1]);
+        const decoded = yield* decodeServerSettings(defaultPolicy.settings.withDefaults({}));
+        assert.deepEqual(decoded.fallbackModelSelections, [m1]);
+      }),
   );
 
   it.effect("tells clients which capabilities the policy switches off", () =>

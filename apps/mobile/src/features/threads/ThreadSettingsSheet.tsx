@@ -319,6 +319,8 @@ type ThreadSettingsSessionProps = {
   readonly textGeneration?: boolean;
   /** A first row for choosing no model. */
   readonly noModel?: NoModelChoice;
+  /** Keeps the picker sheet open after selecting a model so options/effort can be changed too. */
+  readonly keepOpenOnSelect?: boolean;
 };
 
 type NoModelChoice = {
@@ -608,7 +610,9 @@ function ThreadSettingsSessionProvider(
         if (mode !== props.runtimeMode) props.onUpdateRuntimeMode?.(mode);
       }
     }
-    props.onClose();
+    if (!props.keepOpenOnSelect) {
+      props.onClose();
+    }
   };
 
   const environmentId = props.environmentId;

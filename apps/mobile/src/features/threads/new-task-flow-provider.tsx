@@ -3,6 +3,7 @@ import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/pres
 import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { mSource, msg, useMessages } from "gt-react-native";
+import { resolveFallbackModelSelections } from "@t3tools/contracts/settings";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { normalizeSelectionOptions, trimMessageText } from "@t3tools/shared/model";
 import { subscribeAppActive } from "../../lib/appState";
@@ -503,7 +504,9 @@ export function NewTaskFlowProvider(
     defaultSelection: selectedDefaultModel,
     explicitSelection:
       draftModelSelection ?? (projectDefaultModelSelection ? null : stickyModelSelection),
-    fallbackSelection: selectedEnvironmentServerConfig?.settings.fallbackModelSelection ?? null,
+    fallbackSelections: selectedEnvironmentServerConfig
+      ? resolveFallbackModelSelections(selectedEnvironmentServerConfig.settings)
+      : [],
     providers: selectedEnvironmentServerConfig?.providers ?? [],
     ...(selectedEnvironmentServerConfig
       ? { settings: selectedEnvironmentServerConfig.settings }

@@ -24,6 +24,7 @@ import {
   type ServerSettingsPatch,
   codexMcpToolApprovalKey,
   globalIdleCompaction,
+  resolveFallbackModelSelections,
   resolveProjectProviderInstanceEnabled,
   resolveTextGenerationSelectionEnabled,
   textGeneratorForSelection,
@@ -31,6 +32,7 @@ import {
   ServerSettings,
   withIdleCompaction,
 } from "@t3tools/contracts/settings";
+import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
@@ -683,9 +685,27 @@ export function applyServerSettingsPatch(
     ...(patch.defaultModelSelection !== undefined
       ? { defaultModelSelection: patch.defaultModelSelection }
       : {}),
-    ...(patch.fallbackModelSelection !== undefined
-      ? { fallbackModelSelection: patch.fallbackModelSelection }
-      : {}),
+    ...(patch.fallbackModelSelections !== undefined
+      ? {
+          fallbackModelSelections: [...patch.fallbackModelSelections],
+          fallbackModelSelection: patch.fallbackModelSelections[0] ?? null,
+        }
+      : patch.fallbackModelSelection !== undefined
+        ? patch.fallbackModelSelection === null
+          ? {
+              fallbackModelSelection: null,
+              fallbackModelSelections: [],
+            }
+          : {
+              fallbackModelSelection: patch.fallbackModelSelection,
+              fallbackModelSelections: [
+                patch.fallbackModelSelection,
+                ...resolveFallbackModelSelections(current)
+                  .slice(1)
+                  .filter((entry) => !Equal.equals(entry, patch.fallbackModelSelection)),
+              ],
+            }
+        : {}),
     ...(patch.speechPostProcessingModelSelection !== undefined
       ? { speechPostProcessingModelSelection: patch.speechPostProcessingModelSelection }
       : {}),

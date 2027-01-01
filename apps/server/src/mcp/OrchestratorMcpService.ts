@@ -91,6 +91,7 @@ import {
   type ServerProviderModel,
 } from "@t3tools/contracts/server";
 import {
+  resolveFallbackModelSelections,
   resolveProjectProviderInstanceEnabled,
   type ServerSettings as ServerSettingsValues,
 } from "@t3tools/contracts/settings";
@@ -107,6 +108,7 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { replaceHiddenModel } from "@t3tools/shared/listedModels";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { resolveModelFavoriteSlug } from "@t3tools/shared/serverSettings";
 import { bareThreadLinkHref, formatThreadLink } from "@t3tools/shared/threadLinks";
 import { threadPullRequestUpdatedAtMs } from "@t3tools/shared/threadPullRequests";
@@ -727,11 +729,16 @@ const selectsModel = (selection: ModelSelection, provider: ServerProvider, model
  * model. An agent's own mode is left out: a saved one must not widen what that work may do.
  */
 export function savedModelOptions(
-  settings: Pick<ServerSettingsValues, "defaultModelSelection" | "fallbackModelSelection">,
+  settings: Pick<ServerSettingsValues, "defaultModelSelection" | "fallbackModelSelection"> &
+    Partial<Pick<ServerSettingsValues, "fallbackModelSelections">>,
   provider: ServerProvider,
   model: string,
 ): ReadonlyArray<ProviderOptionSelection> | undefined {
-  const saved = [settings.defaultModelSelection, settings.fallbackModelSelection].find(
+  const fallbacks = resolveFallbackModelSelections({
+    fallbackModelSelection: settings.fallbackModelSelection,
+    fallbackModelSelections: settings.fallbackModelSelections ?? [],
+  });
+  const saved = [settings.defaultModelSelection, ...fallbacks].find(
     (selection) => selection !== null && selectsModel(selection, provider, model),
   );
   const descriptors = advertisedModel(provider, model)?.capabilities?.optionDescriptors;
@@ -1945,11 +1952,24 @@ const make = Effect.gen(function* () {
     const settings = yield* serverSettings.getSettings.pipe(
       Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
     );
-    const selection = replaceHiddenModel(
-      { settings, providers: yield* providerRegistry.getProviders },
+    const providers = yield* providerRegistry.getProviders;
+    const defaultSelection = replaceHiddenModel(
+      { settings, providers },
       project.id,
       resolveProjectSettings(settings, project.id, project).settings.defaultModelSelection,
     );
+    const fallbackSelections = resolveFallbackModelSelections(settings).flatMap((entry) => {
+      const resolved = replaceHiddenModel({ settings, providers }, project.id, entry);
+      return resolved === null ? [] : [resolved];
+    });
+    const selection = resolveNewThreadModelSelection({
+      defaultSelection,
+      fallbackSelections,
+      providers,
+      settings,
+      projectId: project.id,
+      now: DateTime.toEpochMillis(yield* DateTime.now),
+    }).selection;
     if (selection === null)
       return yield* failure(
         "invalid_request",

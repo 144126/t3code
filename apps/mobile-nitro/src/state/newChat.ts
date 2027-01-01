@@ -18,7 +18,10 @@ import {
   type RuntimeMode,
 } from "@t3tools/contracts/providerPolicy";
 import type { ServerConfig } from "@t3tools/contracts/server";
-import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  resolveFallbackModelSelections,
+} from "@t3tools/contracts/settings";
 import {
   modelSelectionsEqual,
   normalizeSelectionOptions,
@@ -421,7 +424,7 @@ export function defaultNewThreadModel(
   return resolveNewThreadModelSelection({
     defaultSelection,
     explicitSelection: usableDefault === null ? usableLast : null,
-    fallbackSelection: config?.settings.fallbackModelSelection ?? null,
+    fallbackSelections: config ? resolveFallbackModelSelections(config.settings) : [],
     providers: config?.providers ?? [],
     now: Date.now(),
     ...(config ? { settings: config.settings } : {}),

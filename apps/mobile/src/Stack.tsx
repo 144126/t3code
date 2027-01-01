@@ -165,6 +165,10 @@ import {
 } from "./features/settings/ScheduledTaskPickerScreens";
 import { SettingsModelPickerRouteScreen } from "./features/settings/SettingsModelPickerRouteScreen";
 import { SettingsModelRouteScreen } from "./features/settings/ModelSetting";
+import {
+  SettingsFallbackModelPickerRouteScreen,
+  SettingsFallbackModelsRouteScreen,
+} from "./features/settings/SettingsFallbackModelsRouteScreen";
 import { SettingsKeyboardRouteScreen } from "./features/settings/SettingsKeyboardRouteScreen";
 import { SettingsLegalRouteScreen } from "./features/settings/SettingsLegalRouteScreen";
 import {
@@ -566,6 +570,15 @@ const SETTINGS_SCREENS = {
   }),
   SettingsModel: createNativeStackScreen({
     screen: SettingsModelRouteScreen,
+    options: THREAD_SETTINGS_ROUTE,
+  }),
+  SettingsFallbackModels: createNativeStackScreen({
+    screen: SettingsFallbackModelsRouteScreen,
+    linking: "settings/fallback-models",
+    options: settingsPage(),
+  }),
+  SettingsFallbackModelPicker: createNativeStackScreen({
+    screen: SettingsFallbackModelPickerRouteScreen,
     options: THREAD_SETTINGS_ROUTE,
   }),
   SettingsScheduledTaskModel: createNativeStackScreen({

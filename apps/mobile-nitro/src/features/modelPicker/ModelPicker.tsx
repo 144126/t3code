@@ -116,6 +116,8 @@ export type DraftModelPickerTarget = {
     readonly selected: boolean;
     readonly onSelect: () => void;
   };
+  /** Keeps the sheet open after picking a model so its options/effort can be edited right away. */
+  readonly keepOpenOnSelect?: boolean;
 };
 type PickerTarget = ThreadRef | DraftModelPickerTarget;
 type Rail = "favorites" | string;
@@ -914,7 +916,9 @@ function ModelPickerContent() {
         if (key !== current?.key) {
           applySelection(restoreOptions(option));
         }
-        uikit().dismissSheet();
+        if (!(isDraftTarget(target) && target.keepOpenOnSelect)) {
+          uikit().dismissSheet();
+        }
       },
       selectNoModel: () => {
         draftTarget?.noModel?.onSelect();

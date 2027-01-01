@@ -4,14 +4,17 @@ import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerConfig, ServerProvider } from "@t3tools/contracts/server";
 import {
   DEFAULT_SERVER_SETTINGS,
+  resolveFallbackModelSelections,
   resolveReportedProviderEnabled,
   type ServerSettings,
+  type ServerSettingsPatch,
   textGeneratorForSelection,
 } from "@t3tools/contracts/settings";
 import { readCustomModelEntries } from "@t3tools/shared/model";
 import * as Equal from "effect/Equal";
-import { mSource, msg, type M, type Msg } from "gt-i18n";
+import { mSource, msg, part, plural, type M, type Msg } from "gt-i18n";
 
+import { buildTraitsTriggerDisplay } from "./modelTraits.ts";
 import { resolveProviderInstanceDisplayName } from "./state/providerInstanceDisplay.ts";
 
 /** The settings that save a model, on the pages where one row edits every selected environment. */
@@ -259,4 +262,255 @@ export function textGenerationConfig(config: ServerConfig): ServerConfig {
     textGenerationConfigs.set(config, filtered);
   }
   return filtered;
+}
+
+export interface ModelFallbackChain {
+  /** True when #1 is an explicit saved default; false when #1 is Automatic. */
+  readonly hasExplicitDefault: boolean;
+  readonly defaultModel: ModelSelection | null;
+  readonly fallbacks: ReadonlyArray<ModelSelection>;
+  /** All explicitly saved models in priority order (`[default, ...fallbacks]` or `[...fallbacks]`). */
+  readonly entries: ReadonlyArray<ModelSelection>;
+}
+
+export function modelFallbackChain(
+  settings: Pick<
+    ServerSettings,
+    "defaultModelSelection" | "fallbackModelSelection" | "fallbackModelSelections"
+  >,
+): ModelFallbackChain {
+  const defaultModel = settings.defaultModelSelection;
+  const fallbacks = resolveFallbackModelSelections(settings);
+  return {
+    hasExplicitDefault: defaultModel !== null,
+    defaultModel,
+    fallbacks,
+    entries: defaultModel === null ? fallbacks : [defaultModel, ...fallbacks],
+  };
+}
+
+/** Patch updating the fallback list while keeping the legacy single-fallback field mirrored. */
+export function fallbackModelPatch(fallbacks: ReadonlyArray<ModelSelection>): ServerSettingsPatch {
+  return {
+    fallbackModelSelections: [...fallbacks],
+    fallbackModelSelection: fallbacks[0] ?? null,
+  };
+}
+
+/** Reorders `chain.entries` from `fromIndex` to `toIndex`, updating default + fallbacks atomically. */
+export function reorderModelChain(
+  chain: ModelFallbackChain,
+  fromIndex: number,
+  toIndex: number,
+): ServerSettingsPatch | null {
+  if (
+    fromIndex === toIndex ||
+    fromIndex < 0 ||
+    toIndex < 0 ||
+    fromIndex >= chain.entries.length ||
+    toIndex >= chain.entries.length
+  ) {
+    return null;
+  }
+  const next = [...chain.entries];
+  const [moved] = next.splice(fromIndex, 1);
+  if (moved === undefined) return null;
+  next.splice(toIndex, 0, moved);
+  if (chain.hasExplicitDefault) {
+    const [nextDefault, ...nextFallbacks] = next;
+    return {
+      defaultModelSelection: nextDefault ?? null,
+      ...fallbackModelPatch(nextFallbacks),
+    };
+  }
+  return fallbackModelPatch(next);
+}
+
+/** Promotes a fallback model to #1 (`defaultModelSelection`) when #1 is Automatic. */
+export function promoteFallbackToDefault(
+  fallbacks: ReadonlyArray<ModelSelection>,
+  fallbackIndex: number,
+): ServerSettingsPatch | null {
+  const promoted = fallbacks[fallbackIndex];
+  if (promoted === undefined) return null;
+  const rest = fallbacks.filter((_, index) => index !== fallbackIndex);
+  return {
+    defaultModelSelection: promoted,
+    ...fallbackModelPatch(rest),
+  };
+}
+
+/** Replaces a single model+effort entry in `chain.entries`. */
+export function updateModelChainEntry(
+  chain: ModelFallbackChain,
+  index: number,
+  nextSelection: ModelSelection,
+): ServerSettingsPatch | null {
+  if (index < 0 || index >= chain.entries.length) return null;
+  if (chain.hasExplicitDefault && index === 0) {
+    return { defaultModelSelection: nextSelection };
+  }
+  const fallbackIndex = chain.hasExplicitDefault ? index - 1 : index;
+  const nextFallbacks = chain.fallbacks.map((entry, current) =>
+    current === fallbackIndex ? nextSelection : entry,
+  );
+  return fallbackModelPatch(nextFallbacks);
+}
+
+/** Removes an entry from `chain.entries`; removing #1 promotes #2 to #1 (or Automatic if empty). */
+export function removeModelChainEntry(
+  chain: ModelFallbackChain,
+  index: number,
+): ServerSettingsPatch | null {
+  if (index < 0 || index >= chain.entries.length) return null;
+  if (chain.hasExplicitDefault && index === 0) {
+    const [promoted, ...rest] = chain.fallbacks;
+    return {
+      defaultModelSelection: promoted ?? null,
+      ...fallbackModelPatch(rest),
+    };
+  }
+  const fallbackIndex = chain.hasExplicitDefault ? index - 1 : index;
+  const nextFallbacks = chain.fallbacks.filter((_, current) => current !== fallbackIndex);
+  return fallbackModelPatch(nextFallbacks);
+}
+
+/** Generates unique, stable, index-free React keys for an ordered model list. */
+export function modelChainEntryKeys(entries: ReadonlyArray<ModelSelection>): ReadonlyArray<string> {
+  const seen = new Map<string, number>();
+  return entries.map((entry) => {
+    const base = `${entry.instanceId}:${entry.model}:${JSON.stringify(entry.options ?? [])}`;
+    const count = (seen.get(base) ?? 0) + 1;
+    seen.set(base, count);
+    return count === 1 ? base : `${base}#${count}`;
+  });
+}
+
+/** Appends a new fallback model to the end of the fallback order. */
+export function appendFallbackModel(
+  fallbacks: ReadonlyArray<ModelSelection>,
+  nextSelection: ModelSelection,
+): ServerSettingsPatch {
+  return fallbackModelPatch([...fallbacks, nextSelection]);
+}
+
+/** Formats a saved `ModelSelection` (model name, provider name, effort/traits summary, and note). */
+export function describeModelSelection(
+  targets: ReadonlyArray<ModelSettingTarget>,
+  selection: ModelSelection,
+  resolve: M = mSource,
+): {
+  readonly label: string;
+  readonly providerName: string;
+  readonly optionsSummary: string | null;
+  readonly note: string | null;
+} {
+  const first = targets[0];
+  const provider = findProvider(first?.providers ?? null, selection.instanceId);
+  const model = findModel(provider, selection.model);
+  const descriptors = (model?.capabilities?.optionDescriptors ?? []).map((descriptor) => {
+    const picked = selection.options?.find((option) => option.id === descriptor.id);
+    if (picked === undefined) return descriptor;
+    if (descriptor.type === "boolean" && typeof picked.value === "boolean") {
+      return { ...descriptor, currentValue: picked.value };
+    }
+    if (descriptor.type === "select" && typeof picked.value === "string") {
+      return { ...descriptor, currentValue: picked.value };
+    }
+    return descriptor;
+  });
+  const optionsSummary =
+    descriptors.length > 0
+      ? buildTraitsTriggerDisplay(
+          {
+            descriptors,
+            primarySelectDescriptorId:
+              descriptors.find((descriptor) => descriptor.type === "select")?.id ?? null,
+            ultrathinkPromptControlled: false,
+            modelSelection: selection,
+          },
+          resolve,
+        ).label || null
+      : null;
+  const notes = targets.flatMap((target) => {
+    const note = savedModelNote(target, "fallbackModelSelection", selection.instanceId, resolve);
+    return note === null ? [] : [{ label: target.label, note }];
+  });
+  const noted = notes[0];
+  return {
+    label: model?.name ?? selection.model,
+    providerName: provider ? resolveProviderInstanceDisplayName(provider) : selection.instanceId,
+    optionsSummary,
+    note:
+      noted === undefined
+        ? null
+        : notes.length === targets.length
+          ? noted.note
+          : `${noted.label}: ${noted.note}`,
+  };
+}
+
+/** Summary of the ordered fallback model list across the selected targets. */
+export function describeFallbackModelsSetting(
+  targets: ReadonlyArray<ModelSettingTarget>,
+  resolve: M = mSource,
+): {
+  readonly fallbacks: ReadonlyArray<ModelSelection>;
+  readonly mixed: boolean;
+  readonly value: string;
+  readonly note: string | null;
+} {
+  const first = targets[0];
+  if (first === undefined) {
+    return {
+      fallbacks: [],
+      mixed: false,
+      value: resolve(UNSET_MODEL_LABELS.fallbackModelSelection),
+      note: null,
+    };
+  }
+  const saved = resolveFallbackModelSelections(first.settings);
+  const mixed = targets.some(
+    (target) => !Equal.equals(resolveFallbackModelSelections(target.settings), saved),
+  );
+  if (mixed) {
+    return {
+      fallbacks: [],
+      mixed: true,
+      value: resolve(msg({ context: "values differ across targets" })`Mixed`),
+      note: null,
+    };
+  }
+  const lead = saved[0];
+  if (lead === undefined) {
+    return {
+      fallbacks: [],
+      mixed: false,
+      value: resolve(UNSET_MODEL_LABELS.fallbackModelSelection),
+      note: null,
+    };
+  }
+  const leadDescription = describeModelSelection(targets, lead, resolve);
+  const more = saved.length - 1;
+  const value =
+    more === 0
+      ? leadDescription.label
+      : resolve(
+          msg`${{ model: leadDescription.label }} + ${plural(
+            { count: more },
+            {
+              one: part`${{ count: more }} more`,
+              other: part`${{ count: more }} more`,
+            },
+          )}`,
+        );
+  const firstNote = saved
+    .map((entry) => describeModelSelection(targets, entry, resolve).note)
+    .find((note) => note !== null);
+  return {
+    fallbacks: saved,
+    mixed: false,
+    value,
+    note: firstNote ?? null,
+  };
 }

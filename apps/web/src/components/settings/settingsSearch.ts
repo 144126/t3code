@@ -360,10 +360,12 @@ const SETTINGS_ROWS = [
   },
   {
     id: "fallback-model",
-    title: msg("Fallback model"),
+    title: msg("Fallback models"),
     to: "/settings/threads",
     scope: "environment-defaults",
-    searchTerms: [msg("fallback agent provider out of usage new threads")],
+    searchTerms: [
+      msg("fallback models order reorder priority agent provider out of usage new threads"),
+    ],
     environmentOnly: true,
   },
   {

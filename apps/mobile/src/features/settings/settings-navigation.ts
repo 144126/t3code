@@ -57,6 +57,8 @@ const SETTINGS_ROW_TARGET: Readonly<
   SettingsEnvironmentNewThreads: "SettingsThreads",
   SettingsEnvironmentAgentBehavior: "SettingsThreads",
   SettingsModel: "SettingsThreads",
+  SettingsFallbackModels: "SettingsThreads",
+  SettingsFallbackModelPicker: "SettingsThreads",
   SettingsScheduledTaskNew: "SettingsScheduledTasks",
   SettingsScheduledTaskEdit: "SettingsScheduledTasks",
   SettingsScheduledTaskBranch: "SettingsScheduledTasks",

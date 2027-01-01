@@ -105,7 +105,7 @@ import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { UsageLimitSourceSnapshots } from "@t3tools/contracts/providerUsageLimits";
 import type { ServerProvider } from "@t3tools/contracts/server";
-import { resolveIdleCompaction } from "@t3tools/contracts/settings";
+import { resolveFallbackModelSelections, resolveIdleCompaction } from "@t3tools/contracts/settings";
 import { feedbackBannerItem } from "./chat/ComposerFeedback";
 import { freshSessionBannerItem } from "./chat/ComposerFreshSession";
 import { heldComposerSendBannerItem } from "./chat/ComposerHeldSendBanner";
@@ -1069,15 +1069,17 @@ export default function ChatView(props: ChatViewProps) {
     ? (draftDefaultModelSelection ??
       resolveProjectDefaultProviderModelSelection(draftProviders, settings, draftThread.projectId))
     : null;
+  const draftFallbackSelections = resolveFallbackModelSelections(settings);
   const draftFallbackResetDeadlines = (() => {
-    if (!draftThread || !draftResolvedDefaultSelection || !settings.fallbackModelSelection) {
+    if (!draftThread || !draftResolvedDefaultSelection || draftFallbackSelections.length === 0) {
       return EMPTY_DEADLINES;
     }
     const deadlines: number[] = [];
-    for (const instanceId of [
+    const instanceIds = new Set([
       draftResolvedDefaultSelection.instanceId,
-      settings.fallbackModelSelection.instanceId,
-    ]) {
+      ...draftFallbackSelections.map((entry) => entry.instanceId),
+    ]);
+    for (const instanceId of instanceIds) {
       const provider = draftProviders.find((entry) => entry.instanceId === instanceId);
       for (const window of provider?.usageLimits?.windows ?? []) {
         if ((window.usedPercent ?? 0) < 100 || !window.resetsAt) continue;
@@ -1091,7 +1093,7 @@ export default function ChatView(props: ChatViewProps) {
   const draftModelResolution = draftThread
     ? resolveNewThreadModelSelection({
         defaultSelection: draftResolvedDefaultSelection,
-        fallbackSelection: settings.fallbackModelSelection,
+        fallbackSelections: draftFallbackSelections,
         providers: draftProviders,
         settings,
         projectId: draftThread.projectId,
@@ -3253,9 +3255,10 @@ export default function ChatView(props: ChatViewProps) {
           composerSelectedModelSelection.model === fallbackSelection?.model))
         ? draftFallback.fallback
         : null;
-    const fallbackWindow = fallback
-      ? `${fallback.provider.instanceId}:${fallback.resetsAt ?? ""}`
-      : null;
+    const fallbackWindow =
+      fallback && fallbackSelection
+        ? `${fallback.provider?.instanceId ?? defaultSelection?.instanceId ?? ""}:${fallback.reason}:${fallback.resetsAt ?? ""}:${fallbackSelection.instanceId}:${fallbackSelection.model}`
+        : null;
     const fallbackItems: ComposerBannerStackItem[] =
       fallback &&
       fallbackSelection &&
@@ -3269,11 +3272,15 @@ export default function ChatView(props: ChatViewProps) {
                     .find((provider) => provider.instanceId === fallbackSelection.instanceId)
                     ?.models.find((model) => model.slug === fallbackSelection.model)?.name ??
                   fallbackSelection.model,
-                defaultProviderName: fallback.provider.displayName ?? fallback.provider.driver,
+                defaultProviderName:
+                  fallback.provider?.displayName ??
+                  fallback.provider?.driver ??
+                  defaultSelection.instanceId,
                 defaultModelName:
-                  fallback.provider.models.find((model) => model.slug === defaultSelection.model)
+                  fallback.provider?.models.find((model) => model.slug === defaultSelection.model)
                     ?.name ?? defaultSelection.model,
                 resetsAt: fallback.resetsAt,
+                reason: fallback.reason,
                 timestampFormat,
                 onUseDefault: () =>
                   onProviderModelSelectStable(defaultSelection.instanceId, defaultSelection.model),

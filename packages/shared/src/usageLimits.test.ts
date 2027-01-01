@@ -140,7 +140,15 @@ describe("new thread model fallback", () => {
     });
     expect(result).toEqual(
       expectedWindow
-        ? { selection, fallback: { provider: claude, resetsAt } }
+        ? {
+            selection,
+            fallback: {
+              provider: claude,
+              resetsAt,
+              reason: "usage_limit",
+              fallbackIndex: 1,
+            },
+          }
         : { selection: fallback, fallback: null },
     );
     expect(exhaustedUsageWindow(claude, now)).toEqual(expectedWindow);
@@ -223,6 +231,107 @@ describe("new thread model fallback", () => {
       ).toEqual(usesFallback ? fallback : defaultSelection);
     },
   );
+  it("walks an ordered fallback chain until a usable model works, keeping its options", () => {
+    const model1 = {
+      instanceId: ProviderInstanceId.make("claude-1"),
+      model: "claude-opus-5-6",
+      options: [{ id: "effort", value: "xhigh" }],
+    };
+    const model2 = {
+      instanceId: ProviderInstanceId.make("claude-2"),
+      model: "claude-opus-5-6",
+      options: [{ id: "effort", value: "high" }],
+    };
+    const model3 = {
+      instanceId: ProviderInstanceId.make("codex"),
+      model: "gpt-6.1-sol",
+      options: [{ id: "reasoningEffort", value: "high" }],
+    };
+    const model4 = {
+      instanceId: ProviderInstanceId.make("antigravity"),
+      model: "gemini-4-neon",
+      options: [{ id: "thought_level", value: "xhigh" }],
+    };
+    const p1 = provider({
+      instanceId: model1.instanceId,
+      driver: ProviderDriverKind.make("claudeAgent"),
+      usageLimits: {
+        checkedAt: limited.checkedAt,
+        windows: [{ ...window, usedPercent: 100, resetsAt: "2026-09-03T16:00:00.000Z" }],
+      },
+    });
+    const p2 = provider({
+      instanceId: model2.instanceId,
+      driver: ProviderDriverKind.make("claudeAgent"),
+      usageLimits: {
+        checkedAt: limited.checkedAt,
+        windows: [{ ...window, usedPercent: 100, resetsAt: "2026-09-03T13:00:00.000Z" }],
+      },
+    });
+    const p3Unavailable = provider({
+      instanceId: model3.instanceId,
+      driver: ProviderDriverKind.make("codex"),
+      auth: { status: "unauthenticated" },
+    });
+    const p4 = provider({
+      instanceId: model4.instanceId,
+      driver: ProviderDriverKind.make("antigravity"),
+    });
+
+    // Model 1 & 2 exhausted, model 3 unauthenticated -> lands on model 4 with its effort options.
+    expect(
+      resolveNewThreadModelSelection({
+        defaultSelection: model1,
+        fallbackSelections: [model2, model3, model4],
+        providers: [p1, p2, p3Unavailable, p4],
+        now,
+      }),
+    ).toEqual({
+      selection: model4,
+      fallback: {
+        provider: p1,
+        resetsAt: "2026-09-03T16:00:00.000Z",
+        reason: "usage_limit",
+        fallbackIndex: 3,
+      },
+    });
+
+    // Once model 2's quota resets (before model 1), it automatically picks model 2 over model 4.
+    expect(
+      resolveNewThreadModelSelection({
+        defaultSelection: model1,
+        fallbackSelections: [model2, model3, model4],
+        providers: [p1, p2, p3Unavailable, p4],
+        now: Date.parse("2026-09-03T13:30:00.000Z"),
+      }),
+    ).toEqual({
+      selection: model2,
+      fallback: {
+        provider: p1,
+        resetsAt: "2026-09-03T16:00:00.000Z",
+        reason: "usage_limit",
+        fallbackIndex: 1,
+      },
+    });
+
+    // When model 1 is unavailable (disabled/unauthenticated), falls back to the first usable model.
+    expect(
+      resolveNewThreadModelSelection({
+        defaultSelection: model3,
+        fallbackSelections: [model2, model4],
+        providers: [p2, p3Unavailable, p4],
+        now,
+      }),
+    ).toEqual({
+      selection: model4,
+      fallback: {
+        provider: p3Unavailable,
+        resetsAt: null,
+        reason: "unavailable",
+        fallbackIndex: 2,
+      },
+    });
+  });
 });
 
 describe("pace", () => {

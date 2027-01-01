@@ -94,22 +94,22 @@ export function targetsLackingModel(
   source: ScopedSettingsTarget,
   patch: ServerSettingsPatch,
 ): readonly ScopedSettingsTarget[] {
-  return Object.keys(patch)
-    .filter(isModelSettingKey)
-    .flatMap((key) => {
-      const { instanceId, model } = patch[key] ?? {};
-      // A reset goes everywhere: a server without the default model falls back by itself.
+  const lacking = new Set<ScopedSettingsTarget>();
+  for (const key of Object.keys(patch).filter(isModelSettingKey)) {
+    const { instanceId, model } = patch[key] ?? {};
+    // A reset goes everywhere: a server without the default model falls back by itself.
+    if (
+      instanceId === undefined ||
+      model === undefined ||
+      Equal.equals(patch[key], DEFAULT_SERVER_SETTINGS[key])
+    ) {
+      continue;
+    }
+    const driver = readEnvironmentProviders(source.environmentId)?.find(
+      (provider) => provider.instanceId === instanceId,
+    )?.driver;
+    for (const target of targets) {
       if (
-        instanceId === undefined ||
-        model === undefined ||
-        Equal.equals(patch[key], DEFAULT_SERVER_SETTINGS[key])
-      ) {
-        return [];
-      }
-      const driver = readEnvironmentProviders(source.environmentId)?.find(
-        (provider) => provider.instanceId === instanceId,
-      )?.driver;
-      return targets.filter((target) =>
         lacksModel(
           target,
           readEnvironmentProviders(target.environmentId),
@@ -117,9 +117,35 @@ export function targetsLackingModel(
           { instanceId, model },
           { settings: source.settings, driver },
           getClientSettings(),
-        ),
-      );
-    });
+        )
+      ) {
+        lacking.add(target);
+      }
+    }
+  }
+  if (patch.fallbackModelSelections !== undefined && patch.fallbackModelSelections.length > 0) {
+    const sourceProviders = readEnvironmentProviders(source.environmentId);
+    for (const selection of patch.fallbackModelSelections) {
+      const driver = sourceProviders?.find(
+        (provider) => provider.instanceId === selection.instanceId,
+      )?.driver;
+      for (const target of targets) {
+        if (
+          lacksModel(
+            target,
+            readEnvironmentProviders(target.environmentId),
+            "fallbackModelSelection",
+            selection,
+            { settings: source.settings, driver },
+            getClientSettings(),
+          )
+        ) {
+          lacking.add(target);
+        }
+      }
+    }
+  }
+  return [...lacking];
 }
 
 /** `chooseSeparateModel` over the selected environments: `preferred`, then each ready provider's. */

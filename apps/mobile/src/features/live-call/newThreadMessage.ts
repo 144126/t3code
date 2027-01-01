@@ -1,6 +1,7 @@
 import { CommandId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { DEFAULT_PROVIDER_INTERACTION_MODE } from "@t3tools/contracts/providerPolicy";
 import type { ServerConfig } from "@t3tools/contracts/server";
+import { resolveFallbackModelSelections } from "@t3tools/contracts/settings";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
@@ -60,7 +61,7 @@ function modelFor(project: EnvironmentProject, config: ServerConfig, chosen: unk
       modelOptions: buildModelOptions(config, projectDefault ?? sticky, undefined, project.id),
     }),
     explicitSelection: projectDefault ? null : sticky,
-    fallbackSelection: config.settings.fallbackModelSelection ?? null,
+    fallbackSelections: resolveFallbackModelSelections(config.settings),
     providers: config.providers,
     settings: config.settings,
     projectId: project.id,

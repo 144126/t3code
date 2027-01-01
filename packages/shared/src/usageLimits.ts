@@ -153,43 +153,90 @@ export function exhaustedUsageWindow(
   }
 }
 
+export interface NewThreadFallbackResolution {
+  readonly provider: ServerProvider | null;
+  readonly resetsAt: string | null;
+  readonly reason: "usage_limit" | "unavailable";
+  /** 1-based position in the fallback list that was chosen (1 = first fallback). */
+  readonly fallbackIndex: number;
+}
+
+function isProviderUsableForModel(
+  provider: ServerProvider | undefined,
+  model: string,
+  now: number,
+  settings: ServerSettings | undefined,
+  projectId: ProjectId | null | undefined,
+): provider is ServerProvider {
+  return (
+    provider !== undefined &&
+    provider.enabled &&
+    provider.installed &&
+    provider.auth.status !== "unauthenticated" &&
+    isProviderAvailable(provider) &&
+    !exhaustedUsageWindow(provider, now, model) &&
+    (!settings ||
+      resolveProjectProviderInstanceEnabled(settings, projectId ?? null, provider.instanceId))
+  );
+}
+
 export function resolveNewThreadModelSelection(input: {
   readonly defaultSelection: ModelSelection | null;
   readonly explicitSelection?: ModelSelection | null;
-  readonly fallbackSelection: ModelSelection | null;
+  readonly fallbackSelection?: ModelSelection | null;
+  readonly fallbackSelections?: ReadonlyArray<ModelSelection>;
   readonly providers: readonly ServerProvider[];
   readonly now: number;
   readonly settings?: ServerSettings;
   readonly projectId?: ProjectId | null;
-}) {
+}): {
+  readonly selection: ModelSelection | null;
+  readonly fallback: NewThreadFallbackResolution | null;
+} {
   const selection = input.explicitSelection ?? input.defaultSelection;
   const unchanged = { selection, fallback: null };
-  if (input.explicitSelection || !selection || !input.fallbackSelection) return unchanged;
+  const fallbacks =
+    input.fallbackSelections !== undefined
+      ? input.fallbackSelections
+      : input.fallbackSelection
+        ? [input.fallbackSelection]
+        : [];
+  if (input.explicitSelection || !selection || fallbacks.length === 0) return unchanged;
   const provider = input.providers.find((entry) => entry.instanceId === selection.instanceId);
   const window = exhaustedUsageWindow(provider, input.now, selection.model);
-  const fallback = input.providers.find(
-    (entry) => entry.instanceId === input.fallbackSelection?.instanceId,
-  );
   if (
-    !provider ||
-    !window ||
-    !fallback?.enabled ||
-    !fallback.installed ||
-    fallback.auth.status === "unauthenticated" ||
-    !isProviderAvailable(fallback) ||
-    exhaustedUsageWindow(fallback, input.now, input.fallbackSelection.model) ||
-    (input.settings &&
-      !resolveProjectProviderInstanceEnabled(
-        input.settings,
-        input.projectId ?? null,
-        fallback.instanceId,
-      ))
-  )
+    !window &&
+    isProviderUsableForModel(provider, selection.model, input.now, input.settings, input.projectId)
+  ) {
     return unchanged;
-  return {
-    selection: input.fallbackSelection,
-    fallback: { provider, resetsAt: window.resetsAt ?? null },
-  };
+  }
+  for (let index = 0; index < fallbacks.length; index++) {
+    const candidate = fallbacks[index]!;
+    const fallbackProvider = input.providers.find(
+      (entry) => entry.instanceId === candidate.instanceId,
+    );
+    if (
+      !isProviderUsableForModel(
+        fallbackProvider,
+        candidate.model,
+        input.now,
+        input.settings,
+        input.projectId,
+      )
+    ) {
+      continue;
+    }
+    return {
+      selection: candidate,
+      fallback: {
+        provider: provider ?? null,
+        resetsAt: window?.resetsAt ?? null,
+        reason: window ? "usage_limit" : "unavailable",
+        fallbackIndex: index + 1,
+      },
+    };
+  }
+  return unchanged;
 }
 
 export const CHATGPT_USAGE_URL = "https://chatgpt.com/#settings/Usage";

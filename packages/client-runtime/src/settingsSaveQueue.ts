@@ -1,5 +1,9 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ServerSettings, ServerSettingsPatch } from "@t3tools/contracts/settings";
+import {
+  resolveFallbackModelSelections,
+  type ServerSettings,
+  type ServerSettingsPatch,
+} from "@t3tools/contracts/settings";
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import * as Equal from "effect/Equal";
@@ -124,6 +128,13 @@ export function droppedSettingKeys(
       )
         ? [key]
         : [];
+    }
+    if (key === "fallbackModelSelections" && write.patch.fallbackModelSelections !== undefined) {
+      // Older servers ignore `fallbackModelSelections` but still save slot 0 via legacy `fallbackModelSelection`.
+      const sent = write.patch.fallbackModelSelections;
+      if (sent.length <= 1 && Equal.equals(resolveFallbackModelSelections(saved), sent)) {
+        return [];
+      }
     }
     return writeWasDropped(
       value,

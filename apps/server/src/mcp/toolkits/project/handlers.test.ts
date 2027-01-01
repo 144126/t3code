@@ -19,6 +19,7 @@ import type {
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { ServerProvider } from "@t3tools/contracts/server";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -60,6 +61,8 @@ const clientLaunchHarness = (input: {
   readonly defaultRuntimeMode?: RuntimeMode;
   readonly defaultThreadEnvMode?: "local" | "worktree";
   readonly fallbackModel?: ModelSelection;
+  readonly fallbackModels?: ReadonlyArray<ModelSelection>;
+  readonly providerInstances?: ServerSettings["providerInstances"];
   readonly providers?: readonly ServerProvider[];
   /** Where Settings saves a project's model; the legacy project field stays null. */
   readonly overrideModel?: ModelSelection;
@@ -101,7 +104,15 @@ const clientLaunchHarness = (input: {
       capabilities: { repositoryIdentity: false },
     },
     settings: {
-      fallbackModelSelection: input.fallbackModel ?? null,
+      ...(input.providerInstances === undefined
+        ? {}
+        : { providerInstances: input.providerInstances }),
+      fallbackModelSelection: input.fallbackModels?.[0] ?? input.fallbackModel ?? null,
+      fallbackModelSelections: input.fallbackModels
+        ? [...input.fallbackModels]
+        : input.fallbackModel
+          ? [input.fallbackModel]
+          : [],
       ...(input.hiddenEnvironmentModel === undefined
         ? {}
         : {
@@ -1195,6 +1206,58 @@ it.effect("a client launches with the fallback for an exhausted default", () =>
         modelSelection: fallbackModel,
       });
       expect(launched[0]?.modelSelection).toEqual(fallbackModel);
+    }),
+  ),
+);
+
+it.effect("a client walks through multiple fallbacks until it finds one that works", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const launched: ThreadLaunch.ThreadLaunchInput[] = [];
+      const fallback1 = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.1-sol" };
+      const fallback2 = {
+        instanceId: ProviderInstanceId.make("antigravity"),
+        model: "gemini-4-neon",
+        options: [{ id: "thought_level", value: "xhigh" }],
+      };
+      const exhaustedWindow = {
+        checkedAt: "2026-01-01T00:00:00Z",
+        windows: [{ id: "session", kind: "session" as const, label: "Session", usedPercent: 100 }],
+      };
+      const providers: ServerProvider[] = ["claudeAgent", "codex", "antigravity"].map((driver) => ({
+        instanceId: ProviderInstanceId.make(driver),
+        driver: ProviderDriverKind.make(driver),
+        enabled: true,
+        installed: true,
+        status: "ready",
+        version: null,
+        auth: { status: "authenticated" },
+        checkedAt: "2026-01-01T00:00:00Z",
+        models: [],
+        slashCommands: [],
+        skills: [],
+        ...(driver !== "antigravity" ? { usageLimits: exhaustedWindow } : {}),
+      }));
+      const { projectId, call } = yield* clientLaunchHarness({
+        runtimeModeCeiling: "full-access",
+        launched,
+        fallbackModels: [fallback1, fallback2],
+        providerInstances: {
+          [ProviderInstanceId.make("antigravity")]: {
+            driver: ProviderDriverKind.make("antigravity"),
+            enabled: true,
+          },
+        },
+        providers,
+      });
+      const result = yield* call("t3_thread_launch", {
+        projectId,
+        title: "Multi fallback",
+      });
+      expect(result.at(-1)?.result).toMatchObject({
+        modelSelection: fallback2,
+      });
+      expect(launched[0]?.modelSelection).toEqual(fallback2);
     }),
   ),
 );

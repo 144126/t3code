@@ -9,7 +9,10 @@ import {
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
-import type { ServerSettings as ServerSettingsValues } from "@t3tools/contracts/settings";
+import {
+  resolveFallbackModelSelections,
+  type ServerSettings as ServerSettingsValues,
+} from "@t3tools/contracts/settings";
 import {
   SUBAGENT_RESULT_TURN_ITEM_TYPES,
   subagentResultForRun,
@@ -243,11 +246,10 @@ const make = Effect.gen(function* () {
                 projectId,
                 defaults.defaultModelSelection,
               ),
-              fallbackSelection: replaceHiddenModel(
-                models,
-                projectId,
-                defaults.fallbackModelSelection,
-              ),
+              fallbackSelections: resolveFallbackModelSelections(defaults).flatMap((selection) => {
+                const resolved = replaceHiddenModel(models, projectId, selection);
+                return resolved === null ? [] : [resolved];
+              }),
               ...models,
               projectId,
               now: DateTime.toEpochMillis(yield* DateTime.now),

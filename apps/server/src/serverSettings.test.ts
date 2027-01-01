@@ -209,6 +209,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           { provider: removed, model: "anthropic/claude-fable-5-2" },
           { provider: kept, model: "sol" },
         ],
+        fallbackModelSelections: [
+          createModelSelection(removed, "anthropic/claude-fable-5-2"),
+          createModelSelection(kept, "sol"),
+        ],
         providerModelPreferences: {
           [removed]: { hiddenModels: ["openai/o3"], modelOrder: ["anthropic/claude-fable-5-2"] },
           [kept]: { hiddenModels: ["astra"], modelOrder: [] },
@@ -227,11 +231,48 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
 
       assert.isUndefined(settings.providerInstances[removed]);
       assert.deepEqual(settings.favorites, [{ provider: kept, model: "sol" }]);
+      assert.deepEqual(settings.fallbackModelSelection, createModelSelection(kept, "sol"));
+      assert.deepEqual(settings.fallbackModelSelections, [createModelSelection(kept, "sol")]);
       assert.deepEqual(settings.providerModelPreferences, {
         [kept]: { hiddenModels: ["astra"], modelOrder: [] },
       });
       assert.isUndefined(settings.projectSettingsOverrides[projectId]?.defaultModelSelection);
     }).pipe(Effect.provide(layerServerSettings())),
+  );
+
+  it.effect(
+    "migrates legacy single fallbackModelSelection and persists ordered fallbackModelSelections",
+    () =>
+      Effect.gen(function* () {
+        const { settingsPath } = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        const m1 = createModelSelection(ProviderInstanceId.make("claudeAgent"), "claude-opus-5-6", [
+          { id: "effort", value: "xhigh" },
+        ]);
+        const m2 = createModelSelection(ProviderInstanceId.make("codex"), "gpt-6.1-sol", [
+          { id: "reasoningEffort", value: "high" },
+        ]);
+        const m3 = createModelSelection(ProviderInstanceId.make("antigravity"), "gemini-4-neon", [
+          { id: "thought_level", value: "xhigh" },
+        ]);
+        yield* fs.writeFileString(settingsPath, JSON.stringify({ fallbackModelSelection: m1 }));
+
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        yield* service.start;
+        const loaded = yield* service.getSettings;
+        assert.deepEqual(loaded.fallbackModelSelection, m1);
+        assert.deepEqual(loaded.fallbackModelSelections, [m1]);
+
+        const updated = yield* service.updateSettings({
+          fallbackModelSelections: [m2, m3, m1],
+        });
+        assert.deepEqual(updated.fallbackModelSelection, m2);
+        assert.deepEqual(updated.fallbackModelSelections, [m2, m3, m1]);
+
+        const cleared = yield* service.updateSettings({ fallbackModelSelection: null });
+        assert.isNull(cleared.fallbackModelSelection);
+        assert.deepEqual(cleared.fallbackModelSelections, []);
+      }).pipe(Effect.provide(layerServerSettings())),
   );
 
   it.effect("reads telemetry as off from a settings file that exists but cannot be read", () =>

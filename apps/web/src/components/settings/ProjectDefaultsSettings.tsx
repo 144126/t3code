@@ -1,10 +1,14 @@
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
 import type { WorktreeSubmodules } from "@t3tools/contracts/environment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  resolveFallbackModelSelections,
+} from "@t3tools/contracts/settings";
 import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { useNavigate } from "@tanstack/react-router";
+import * as Equal from "effect/Equal";
 import { T, useGT, useMessages } from "gt-react";
 
 import { useClientSettings } from "../../hooks/useSettings";
@@ -28,6 +32,7 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { toastManager } from "../ui/toast";
 import { Switch } from "../ui/switch";
 import { resolveDefaultModelSettingsPresentation } from "./ProjectDefaultsSettings.logic";
+import { ModelFallbackOrderList } from "./ModelFallbackOrderList";
 import type { ProjectSettingsCategory } from "./ProjectSettingsPanel";
 import { ProjectSourceControlAccountRow } from "./SourceControlAccountSettings";
 import { useSearchableSetting, useSettingsSubsection } from "./settingsSearch";
@@ -36,7 +41,9 @@ import {
   SETTINGS_PICKER_TRIGGER_CLASSNAME,
   SettingResetButton,
   SettingsRow,
+  SettingsSearchTarget,
   SettingsSection,
+  useSettingsControlLock,
 } from "./settingsLayout";
 import { useScopedModelDisabledReason } from "./useScopedModelAvailability";
 import {
@@ -99,16 +106,16 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
   const automaticModel =
     targets.length > 0 &&
     targets.every((candidate) => candidate.settings.defaultModelSelection === null);
-  const mixedFallback = useScopedSettingsMixed(["fallbackModelSelection"]);
-  const fallbackSelection = settings.fallbackModelSelection ?? selection;
-  const fallbackEntry = entries.find((entry) => entry.instanceId === fallbackSelection?.instanceId);
-  const fallbackModelOptions = getCustomModelOptionsByInstance(
-    settings,
-    providers,
-    fallbackSelection?.instanceId,
-    fallbackSelection?.model,
-    { keepHiddenSelection: settings.fallbackModelSelection !== null && !mixedFallback },
-  );
+  const fallbackSelections = resolveFallbackModelSelections(settings);
+  const firstTargetFallbacks = targets[0]
+    ? resolveFallbackModelSelections(targets[0].settings)
+    : [];
+  const mixedFallback =
+    targets.length > 1 &&
+    targets.some(
+      (candidate) =>
+        !Equal.equals(resolveFallbackModelSelections(candidate.settings), firstTargetFallbacks),
+    );
   const mixedPermissions = useScopedSettingsMixed(["defaultRuntimeMode"]);
   const PermissionIcon = runtimeModeConfig[settings.defaultRuntimeMode].icon;
   const mixedWorkspace = useScopedSettingsMixed(["defaultThreadEnvMode"]);
@@ -134,6 +141,14 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
     settings,
     entries,
   );
+  const defaultLock = useSettingsControlLock({
+    serverScoped: true,
+    settingKeys: ["defaultModelSelection"],
+  });
+  const fallbackLock = useSettingsControlLock({
+    serverScoped: true,
+    settingKeys: ["fallbackModelSelection", "fallbackModelSelections"],
+  });
   const effortDisabledReason = selection
     ? modelDisabledReason(selection.instanceId, selection.model)
     : null;
@@ -151,20 +166,14 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
     updateSettings({ defaultModelSelection: value });
   };
 
-  const modelRow = (
+  const modelRow = isProjectScope ? (
     <SettingsRow
       serverScoped
       settingKeys={["defaultModelSelection"]}
       mixed={mixedModel}
       id="default-model"
       title={gt`Model`}
-      description={
-        isProjectScope
-          ? gt`Model for new threads in this project.`
-          : !unavailable && modelSource !== "project" && automaticModel && !mixedModel && selection
-            ? gt`New threads use the current thread’s model or your last pick, then the model shown here. Projects can override this.`
-            : gt`Default model for new threads. Projects can override it.`
-      }
+      description={gt`Model for new threads in this project.`}
       status={
         mixedModel
           ? automaticModel
@@ -237,6 +246,72 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
         )
       }
     />
+  ) : (
+    <SettingsRow
+      serverScoped
+      settingKeys={["defaultModelSelection", "fallbackModelSelection", "fallbackModelSelections"]}
+      mixed={mixedModel || mixedFallback}
+      id="default-model"
+      title={gt`Model & fallback order`}
+      description={
+        !unavailable && modelSource !== "project" && automaticModel && !mixedModel && selection
+          ? gt`Tried from top to bottom for new threads. Model #1 follows Automatic unless set; if a model is out of usage or unavailable, the next one is used. Projects can override #1.`
+          : gt`Tried from top to bottom for new threads. If a model is out of usage or unavailable, the next one is used. Projects can override #1.`
+      }
+      status={
+        defaultLock.reason ??
+        fallbackLock.reason ??
+        (mixedModel
+          ? automaticModel
+            ? gt`Automatic defaults differ. Select one environment or choose a shared model to edit effort.`
+            : gt`Defaults differ. Select one environment or choose a shared model to edit effort.`
+          : (presentation.providerNote ?? effortDisabledReason))
+      }
+      resetAction={
+        defaultLock.writable &&
+        fallbackLock.writable &&
+        (settings.defaultModelSelection !== null ||
+          fallbackSelections.length > 0 ||
+          mixedModel ||
+          mixedFallback) ? (
+          <SettingResetButton
+            ariaLabel={gt`Reset models and fallback order to default`}
+            onClick={() =>
+              updateSettings({
+                defaultModelSelection: null,
+                fallbackModelSelection: null,
+                fallbackModelSelections: [],
+              })
+            }
+          />
+        ) : null
+      }
+      control={null}
+    >
+      <SettingsSearchTarget {...searchableSetting("fallback-model")} className="mt-3 pb-2">
+        <ModelFallbackOrderList
+          environmentId={representative?.environmentId ?? null}
+          projectId={target?.projectId ?? null}
+          settings={settings}
+          providers={providers}
+          entries={entries}
+          automaticSelection={selection}
+          mixedModel={mixedModel}
+          mixedFallback={mixedFallback}
+          defaultDisabled={!defaultLock.writable}
+          fallbackDisabled={!fallbackLock.writable}
+          getModelDisabledReason={modelDisabledReason}
+          onOpenProviderSetup={(instanceId) => {
+            if (representative)
+              void navigate({
+                to: "/settings/providers",
+                search: { environmentId: representative.environmentId, instanceId },
+              });
+          }}
+          onUpdateSettings={(patch) => updateSettings(patch)}
+        />
+      </SettingsSearchTarget>
+    </SettingsRow>
   );
   const workspaceRow = (
     <SettingsRow
@@ -286,87 +361,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
     />
   );
 
-  const fallbackRow = !isProjectScope ? (
-    <SettingsRow
-      serverScoped
-      settingKeys={["fallbackModelSelection"]}
-      mixed={mixedFallback}
-      {...searchableSetting("fallback-model")}
-      description={gt`Used for new threads when the default model's provider is out of usage.`}
-      resetAction={
-        mixedFallback || settings.fallbackModelSelection !== null ? (
-          <SettingResetButton
-            ariaLabel={gt`Reset fallback model to default`}
-            onClick={() => updateSettings({ fallbackModelSelection: null })}
-          />
-        ) : null
-      }
-      control={
-        fallbackSelection ? (
-          <div className="flex min-w-0 flex-wrap items-center justify-end gap-1.5">
-            <ProviderModelPicker
-              environmentId={representative?.environmentId ?? null}
-              activeInstanceId={fallbackSelection.instanceId}
-              model={fallbackSelection.model}
-              lockedProvider={null}
-              instanceEntries={entries}
-              modelOptionsByInstance={fallbackModelOptions}
-              triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
-              settingLabel={gt`Fallback model`}
-              {...(mixedFallback
-                ? { triggerLabel: gt({ context: "values differ across targets" })`Mixed` }
-                : settings.fallbackModelSelection === null
-                  ? { triggerLabel: gt({ context: "no fallback model" })`None` }
-                  : {})}
-              getModelDisabledReason={modelDisabledReason}
-              onInstanceModelChange={(instanceId, model) => {
-                const reason = modelDisabledReason(instanceId, model);
-                if (reason) {
-                  toastManager.add({
-                    type: "error",
-                    title: gt`Fallback model not saved`,
-                    description: reason,
-                  });
-                  return;
-                }
-                updateSettings({
-                  fallbackModelSelection: pickModelSelection(
-                    mixedFallback ? null : settings.fallbackModelSelection,
-                    instanceId,
-                    model,
-                    entries,
-                  ),
-                });
-              }}
-            />
-            {settings.fallbackModelSelection !== null && fallbackEntry && !mixedFallback ? (
-              <TraitsPicker
-                provider={fallbackEntry.driverKind}
-                models={fallbackEntry.models}
-                model={fallbackSelection.model}
-                modelOptions={fallbackSelection.options ?? []}
-                allowPromptInjectedEffort={false}
-                triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
-                onModelOptionsChange={(options) =>
-                  updateSettings({
-                    fallbackModelSelection: createModelSelection(
-                      fallbackSelection.instanceId,
-                      fallbackSelection.model,
-                      options,
-                    ),
-                  })
-                }
-              />
-            ) : null}
-          </div>
-        ) : (
-          <span className="text-sm text-muted-foreground">
-            <T>No providers available</T>
-          </span>
-        )
-      }
-    />
-  ) : null;
+  const fallbackRow = null;
 
   return (
     <SettingsSection

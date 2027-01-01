@@ -77,6 +77,7 @@ import { ScheduledTaskBranchScreen, ScheduledTaskThreadScreen } from "./Schedule
 import { ScheduledTaskScreen, ScheduledTasksScreen } from "./ScheduledTasksScreen.tsx";
 import { HomeWidgetsScreen } from "./HomeWidgetsScreen.tsx";
 import { SERVER_SETTINGS_TITLES, ServerSettingsScreen } from "./ServerSettingsScreen.tsx";
+import { FallbackModelsScreen } from "./FallbackModelsScreen.tsx";
 import { SettingsScreen } from "./SettingsScreen.tsx";
 import {
   IssueTrackerOverviewScreen,
@@ -425,6 +426,11 @@ export function SettingsTab() {
         component={ServerSettingsScreen}
         getId={({ params }) => params.page}
         options={({ route }) => ({ title: m(SERVER_SETTINGS_TITLES[route.params.page]) })}
+      />
+      <SettingsStack.Screen
+        name="FallbackModels"
+        component={FallbackModelsScreen}
+        options={{ title: m(msg("Fallback models")) }}
       />
       <SettingsStack.Screen
         name="Diffs"
