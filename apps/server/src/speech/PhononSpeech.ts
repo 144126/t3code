@@ -290,6 +290,8 @@ type WorkerMessage =
     }
   | { readonly type: "done"; readonly id: number; readonly ok: boolean; readonly error?: string };
 
+type LameModule = Awaited<ReturnType<typeof loadLamejs>>;
+
 export async function loadPhononSpeechModel(options: {
   readonly home: string;
   readonly model?: PhononModelSpec;
@@ -297,7 +299,8 @@ export async function loadPhononSpeechModel(options: {
   readonly signal?: AbortSignal;
 }): Promise<PhononSpeechModel> {
   const python = resolvePhononPython(options.home);
-  const lame = await loadLamejs();
+  let lame: LameModule | null = null;
+  const ensureLame = async (): Promise<LameModule> => (lame ??= await loadLamejs());
 
   const child = NodeChildProcess.spawn(python, ["-u", "-c", PYTHON_WORKER], {
     stdio: ["pipe", "pipe", "pipe"],
@@ -327,7 +330,7 @@ export async function loadPhononSpeechModel(options: {
     readonly encodeMp3: boolean;
     cancelled: boolean;
     lastSpan: PhononSpeechSpan;
-    encoder: InstanceType<typeof lame.Mp3Encoder> | null;
+    encoder: InstanceType<LameModule["Mp3Encoder"]> | null;
     limiter: ReturnType<typeof peakLimiter> | null;
     readonly onChunk: (bytes: Uint8Array) => void;
     readonly onPcm: (pcm: Int16Array, rate: number, span: PhononSpeechSpan) => void;
@@ -353,7 +356,7 @@ export async function loadPhononSpeechModel(options: {
     if (job.cancelled || samples.length === 0) return;
     job.lastSpan = span;
     if (job.encodeMp3) {
-      job.encoder ??= new lame.Mp3Encoder(1, sampleRate, mp3Kbps(sampleRate));
+      job.encoder ??= new lame!.Mp3Encoder(1, sampleRate, mp3Kbps(sampleRate));
     }
     job.limiter ??= peakLimiter(sampleRate, 1);
     const limited = job.limiter.limit(samples);
@@ -487,8 +490,11 @@ export async function loadPhononSpeechModel(options: {
     get alive() {
       return alive;
     },
-    stream: (request, onChunk, onPcm) =>
-      new Promise<void>((resolve, reject) => {
+    stream: async (request, onChunk, onPcm) => {
+      if (!alive) throw new Error("Phonon worker is not running.");
+      // Voice calls stream raw PCM and never need the MP3 encoder.
+      if (request.encodeMp3 !== false) await ensureLame();
+      return await new Promise<void>((resolve, reject) => {
         if (!alive) {
           reject(new Error("Phonon worker is not running."));
           return;
@@ -518,7 +524,8 @@ export async function loadPhononSpeechModel(options: {
             reject(error);
           }
         });
-      }),
+      });
+    },
     cancel: () => {
       if (!activeJob) return;
       activeJob.cancelled = true;
