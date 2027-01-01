@@ -335,9 +335,14 @@ export async function loadPhononSpeechModel(options: {
   let activeJob: ActiveJob | null = null;
   let nextId = 1;
 
-  const emitChunk = (job: ActiveJob, bytes: Uint8Array) => {
+  const emitChunk = (job: ActiveJob, bytes: Uint8Array | Int8Array) => {
     if (bytes.length > 0 && !job.cancelled) {
-      job.onChunk(bytes);
+      // lamejs types say Uint8Array but returns Int8Array; re-view the same bytes unsigned.
+      job.onChunk(
+        bytes instanceof Uint8Array
+          ? bytes
+          : new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength),
+      );
     }
   };
 
