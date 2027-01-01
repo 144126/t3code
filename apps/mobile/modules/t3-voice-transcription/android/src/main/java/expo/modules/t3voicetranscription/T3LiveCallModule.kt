@@ -23,13 +23,11 @@ import org.json.JSONArray
 /** What the button and the app's JavaScript tell each other. Used on the main thread. */
 internal object LiveCalls {
   var service: LiveCallService? = null
-  var labels = LiveLabels("", "", "", "")
+  var labels = LiveLabels("", "", "", "", "", "", "", "")
   var react: ReactContext? = null
   var appOpen = true
   var openThread: String? = null
-  /** The thread the call is in, once it is known. */
-  var thread: String? = null
-  private var calling = false
+  private val active = mutableSetOf<Int>()
   private var picking = false
   private var awake = false
 
@@ -47,27 +45,24 @@ internal object LiveCalls {
   }
 
   private fun rest() {
-    if (!awake || calling || picking) return
+    if (!awake || active.isNotEmpty() || picking) return
     awake = false
     events.trySend(mapOf("type" to "rest"))
   }
 
-  fun callStarted(target: String?) {
-    calling = true
-    thread = target
+  fun callStarted(id: Int, target: String?) {
+    active += id
     wake()
-    events.trySend(mapOf("type" to "call", "thread" to target))
+    events.trySend(mapOf("type" to "call", "id" to id, "thread" to target))
   }
 
-  fun said(text: String) {
-    events.trySend(mapOf("type" to "said", "text" to text))
+  fun said(id: Int, text: String) {
+    events.trySend(mapOf("type" to "said", "id" to id, "text" to text))
   }
 
-  fun callEnded() {
-    if (!calling) return
-    calling = false
-    thread = null
-    events.trySend(mapOf("type" to "end"))
+  fun callEnded(id: Int) {
+    active -= id
+    events.trySend(mapOf("type" to "end", "id" to id))
     rest()
   }
 
@@ -127,7 +122,11 @@ class T3LiveCallModule : Module() {
         labels.getValue("start"),
         labels.getValue("end"),
         labels.getValue("newThread"),
-        labels.getValue("notification")
+        labels.getValue("notification"),
+        labels["calls"] ?: "Live calls",
+        labels["mute"] ?: "Mute",
+        labels["unmute"] ?: "Unmute",
+        labels["endCall"] ?: "End"
       )
       LiveCalls.react = context as? ReactContext
       if (Build.VERSION.SDK_INT >= 31) LiveCallService.start(context)
@@ -146,17 +145,24 @@ class T3LiveCallModule : Module() {
     }.runOnQueue(Queues.MAIN)
 
     /** The thread a call without one went to. */
-    AsyncFunction("setCallThread") { key: String ->
-      LiveCalls.thread = key
-      if (Build.VERSION.SDK_INT >= 31) LiveCalls.service?.showThreads()
+    AsyncFunction("setCallThread") { id: Int, key: String ->
+      if (Build.VERSION.SDK_INT >= 31) LiveCalls.service?.setCallThread(id, key)
     }.runOnQueue(Queues.MAIN)
 
-    AsyncFunction("say") { line: String, voice: String, speed: Float ->
-      if (Build.VERSION.SDK_INT >= 31) LiveCalls.service?.say(line, voice, speed)
+    AsyncFunction("setDictation") { active: Boolean ->
+      if (Build.VERSION.SDK_INT >= 31) LiveCalls.service?.setDictation(active)
     }.runOnQueue(Queues.MAIN)
 
-    AsyncFunction("working") { value: Boolean ->
-      if (Build.VERSION.SDK_INT >= 31) LiveCalls.service?.working(value)
+    AsyncFunction("setHeld") { id: Int, held: Boolean ->
+      if (Build.VERSION.SDK_INT >= 31) LiveCalls.service?.setHeld(id, held)
+    }.runOnQueue(Queues.MAIN)
+
+    AsyncFunction("say") { id: Int, line: String, voice: String, speed: Float ->
+      if (Build.VERSION.SDK_INT >= 31) LiveCalls.service?.say(id, line, voice, speed)
+    }.runOnQueue(Queues.MAIN)
+
+    AsyncFunction("working") { id: Int, value: Boolean ->
+      if (Build.VERSION.SDK_INT >= 31) LiveCalls.service?.working(id, value)
     }.runOnQueue(Queues.MAIN)
 
     AsyncFunction("next") Coroutine { -> LiveCalls.events.receive() }

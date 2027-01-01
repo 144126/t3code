@@ -113,6 +113,23 @@ class SpokenTurnsTest {
   }
 
   @Test
+  fun `reset drops an unfinished turn and ignores work already queued for it`() {
+    slow = true
+    sure = 0f
+    speak(20)
+    rest(8)
+    subject.reset()
+    slow = false
+    sure = 1f
+    while (waiting.isNotEmpty()) waiting.removeFirst().run()
+    rest(2)
+    assertEquals(emptyList<String>(), turns)
+    speak(5)
+    rest(8)
+    assertEquals(listOf(words(21..25)), turns)
+  }
+
+  @Test
   fun `a click is not a turn, and a reply takes longer to interrupt`() {
     speak(2)
     rest(20)

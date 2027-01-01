@@ -35,11 +35,23 @@ private const val LIVE = 0xFFD92D20.toInt()
 
 internal data class LiveThread(val key: String, val title: String, val detail: String)
 
+internal data class LiveCallRow(
+  val id: Int,
+  val thread: String?,
+  val title: String,
+  val detail: String,
+  val muted: Boolean
+)
+
 internal data class LiveLabels(
   val start: String,
   val end: String,
   val newThread: String,
-  val notification: String
+  val notification: String,
+  val calls: String,
+  val mute: String,
+  val unmute: String,
+  val endCall: String
 )
 
 /** The floating button and the thread picker beside it, over every app. */
@@ -50,7 +62,9 @@ internal class LiveCallOverlay(
   private val labels: LiveLabels,
   private val onTap: () -> Unit,
   private val onPicker: (Boolean) -> Unit,
-  private val onPick: (String?) -> Unit
+  private val onPick: (String?) -> Unit,
+  private val onMute: (Int, Boolean) -> Unit,
+  private val onEnd: (Int) -> Unit
 ) {
   private val windows = context.getSystemService(WindowManager::class.java)
   private val saved = context.getSharedPreferences("live-call", Context.MODE_PRIVATE)
@@ -185,21 +199,26 @@ internal class LiveCallOverlay(
   }
 
   private var threads = emptyList<LiveThread>()
-  private var current: String? = null
+  private var calls = emptyList<LiveCallRow>()
 
   /** The list may arrive while the picker is open. */
-  fun setThreads(next: List<LiveThread>, live: String?) {
-    val changed = next != threads || live != current
+  fun setThreads(next: List<LiveThread>) {
+    val changed = next != threads
     threads = next
-    current = live
     if (changed) (picker as? ScrollView)?.let(::fill)
   }
 
-  private fun openPicker() {
+  fun setCalls(next: List<LiveCallRow>) {
+    val changed = next != calls
+    calls = next
+    if (changed) (picker as? ScrollView)?.let(::fill)
+  }
+
+  fun openPicker() {
     closePicker()
     val room = room()
-    val width = dp(240)
-    val height = minOf(dp(5 * 56 + 24), room.height())
+    val width = dp(280)
+    val height = minOf(dp(8 * 56 + 24), room.height())
     val panel = ScrollView(context).apply {
       background = GradientDrawable().apply {
         setColor(PANEL)
@@ -250,9 +269,67 @@ internal class LiveCallOverlay(
       orientation = LinearLayout.VERTICAL
       setPadding(dp(8), dp(8), dp(8), dp(8))
     }
+    fun line(value: String, sp: Float, colour: Int) = TextView(context).apply {
+      text = value
+      textSize = sp
+      setTextColor(colour)
+      maxLines = 1
+      ellipsize = TextUtils.TruncateAt.END
+      includeFontPadding = false
+    }
+    fun pill(value: String, red: Boolean, click: () -> Unit) = TextView(context).apply {
+      text = value
+      textSize = 12f
+      setTextColor(Color.WHITE)
+      includeFontPadding = false
+      setPadding(dp(10), dp(6), dp(10), dp(6))
+      background = GradientDrawable().apply {
+        setColor(if (red) LIVE else CHOSEN)
+        cornerRadius = dp(999).toFloat()
+      }
+      setOnClickListener {
+        performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+        click()
+      }
+    }
+    if (calls.isNotEmpty()) {
+      rows.addView(line(labels.calls, 11f, QUIET).apply {
+        setPadding(dp(12), dp(4), dp(12), dp(6))
+      })
+      for (call in calls) {
+        val left = LinearLayout(context).apply {
+          orientation = LinearLayout.VERTICAL
+          layoutParams = LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
+        }
+        left.addView(line(call.title, 14f, Color.WHITE))
+        if (call.detail.isNotEmpty()) left.addView(line(call.detail, 11f, QUIET))
+        val mute = pill(if (call.muted) labels.unmute else labels.mute, false) {
+          onMute(call.id, !call.muted)
+        }
+        val end = pill(labels.endCall, true) { onEnd(call.id) }
+        val controls = LinearLayout(context).apply {
+          orientation = LinearLayout.HORIZONTAL
+          gravity = Gravity.CENTER_VERTICAL
+          addView(mute)
+          addView(end, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+            marginStart = dp(6)
+          })
+        }
+        rows.addView(LinearLayout(context).apply {
+          orientation = LinearLayout.HORIZONTAL
+          gravity = Gravity.CENTER_VERTICAL
+          minimumHeight = dp(56)
+          setPadding(dp(12), dp(6), dp(8), dp(6))
+          addView(left)
+          addView(controls)
+        })
+      }
+    }
     rows.addView(row("+  ${labels.newThread}", null, false) { onPick(null) })
+    val active = calls.mapNotNull { it.thread }.toSet()
     for (thread in threads) {
-      rows.addView(row(thread.title, thread.detail, thread.key == current) { onPick(thread.key) })
+      if (thread.key in active) continue
+      rows.addView(row(thread.title, thread.detail, false) { onPick(thread.key) })
     }
     val scrolled = panel.scrollY
     panel.removeAllViews()

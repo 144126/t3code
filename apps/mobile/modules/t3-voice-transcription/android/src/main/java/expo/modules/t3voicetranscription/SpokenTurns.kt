@@ -43,6 +43,7 @@ internal class SpokenTurns(
   }
 
   private val results = ConcurrentLinkedQueue<() -> Unit>()
+  @Volatile private var generation = 0
   private var audio = FloatArray(LONGEST * 2)
   private var size = 0
   private val recent = FloatArray(JUDGED)
@@ -56,7 +57,23 @@ internal class SpokenTurns(
   var talking = false
     private set
 
+  /** Drops any unfinished turn and ignores work already queued for it. */
+  @Synchronized
+  fun reset() {
+    generation += 1
+    results.clear()
+    size = 0
+    turn = 0L
+    texts.clear()
+    voiced = 0
+    silent = 0
+    cuts = 0
+    pause = null
+    talking = false
+  }
+
   /** [voice] is how likely it is that someone talks in [samples]; [replying] while a reply plays. */
+  @Synchronized
   fun frame(samples: FloatArray, voice: Float, replying: Boolean) {
     while (true) results.poll()?.invoke() ?: break
     append(samples)
@@ -100,28 +117,32 @@ internal class SpokenTurns(
 
   /** Writes down and judges at once, so the words are ready the moment the turn is over. */
   private fun check() {
+    val gen = generation
     val current = Pause(size, cuts)
     pause = current
     val words = audio.copyOf(size)
     val last = recent.copyOfRange(JUDGED - minOf(JUDGED.toLong(), turn).toInt(), JUDGED)
     judge.execute {
-      val ended = pause === current && finished(last) > 0.5f
-      results += { current.ended = ended }
+      val ended = generation == gen && pause === current && finished(last) > 0.5f
+      results += { if (generation == gen) current.ended = ended }
     }
     transcriber.execute {
+      if (generation != gen) return@execute
       // The person went on, and what was said is still short: it is read again with the rest.
       if (pause !== current && words.size < SETTLES) return@execute
       val text = transcribe(words)
       results += {
-        if (words.size >= SETTLES && current.cuts == cuts) {
-          texts += text
-          drop(words.size)
-          cuts++
-          current.text = ""
-          // A later pause was read together with these words, so it is read again without them.
-          if (pause !== current) pause = null
-        } else {
-          current.text = text
+        if (generation == gen) {
+          if (words.size >= SETTLES && current.cuts == cuts) {
+            texts += text
+            drop(words.size)
+            cuts++
+            current.text = ""
+            // A later pause was read together with these words, so it is read again without them.
+            if (pause !== current) pause = null
+          } else {
+            current.text = text
+          }
         }
       }
     }
@@ -129,14 +150,16 @@ internal class SpokenTurns(
 
   /** Nobody paused for a long time, so the audio is cut at its quietest moment. */
   private fun cut() {
+    val gen = generation
     val length = quietestCut(audio)
     val words = audio.copyOf(length)
     drop(length)
     cuts++
     pause = null
     transcriber.execute {
+      if (generation != gen) return@execute
       val text = transcribe(words)
-      results += { texts += text }
+      results += { if (generation == gen) texts += text }
     }
   }
 

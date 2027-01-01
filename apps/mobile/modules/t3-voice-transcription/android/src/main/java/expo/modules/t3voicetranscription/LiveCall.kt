@@ -24,12 +24,19 @@ import com.k2fsa.sherpa.onnx.VadModelConfig
 import java.io.Closeable
 import java.io.DataInputStream
 import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 import kotlin.math.sqrt
 
 internal const val LIVE_TAG = "T3LiveCall"
 
 internal enum class LiveState { LISTENING, WORKING, SPEAKING }
+
+internal data class LiveCallInfo(
+  val id: Int,
+  val thread: String?,
+  val muted: Boolean
+)
 
 private val HEADSETS = listOf(
   AudioDeviceInfo.TYPE_BLE_HEADSET,
@@ -42,29 +49,32 @@ private val HEADSETS = listOf(
 )
 
 /**
- * One live call: Peel hears, Phonon speaks, and both stay ready until [close]. The microphone runs
- * all the time, so nothing said is lost while the rest is still starting.
+ * The shared microphone and models behind every live call. One AudioRecord, one Silero VAD, one
+ * Peel and one Smart Turn serve all calls; each call has its own turn detector, mute switch and
+ * Phonon player. Unmuted calls all receive the same audio frames.
  */
 @RequiresApi(31)
 internal class LiveCall(
   private val context: Context,
   private val onState: (LiveState, Float) -> Unit,
-  private val onSaid: (String) -> Unit,
+  private val onSaid: (Int, String) -> Unit,
   private val onError: (Throwable) -> Unit
 ) : Closeable {
   private val main = Handler(Looper.getMainLooper())
   private val manager = context.getSystemService(AudioManager::class.java)
   private val speech = PhononSpeech.get(context)
-  private val voice = LiveVoice(speech)
   private val transcriber = Executors.newSingleThreadExecutor { Thread(it, "live-peel") }
   private val judge = Executors.newSingleThreadExecutor { Thread(it, "live-turn") }
   private val hurry = Hurry(context, listOf("live-peel", "live-turn", "phonon"))
+  private val calls = CopyOnWriteArrayList<Session>()
+  private var nextId = 1
   private var peel: PeelTranscriber? = null
   private var smartTurn: SmartTurn? = null
   @Volatile private var open = true
   @Volatile private var phoneCall = false
-  @Volatile var working = false
-  @Volatile private var voiceName: String? = null
+  @Volatile private var quietAt = 0L
+
+  val count: Int get() = calls.size
 
   private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
     .setAudioAttributes(
@@ -83,13 +93,37 @@ internal class LiveCall(
   private val modes = AudioManager.OnModeChangedListener { mode ->
     if (mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_RINGTONE) {
       phoneCall = true
-      voice.hold()
+      for (call in calls) call.voice.hold()
     } else if (phoneCall && mode == AudioManager.MODE_NORMAL) {
       phoneCall = false
       manager.mode = AudioManager.MODE_IN_COMMUNICATION
       route()
-      voice.resume()
+      for (call in calls) call.voice.resume()
     }
+  }
+
+  private inner class Session(val id: Int, @Volatile var thread: String?) {
+    val voice = LiveVoice(speech)
+    @Volatile var muted = false
+    @Volatile var held = false
+    @Volatile var mutedByDictation = false
+    @Volatile var working = false
+    @Volatile var voiceName: String? = null
+
+    val turns = SpokenTurns(
+      transcribe = { audio -> decode(audio) },
+      finished = { audio -> judgeFinished(audio) },
+      transcriber = transcriber,
+      judge = judge,
+      onVoice = {
+        voice.hold()
+        voiceName?.let(speech::prepare)
+        hurry.prepare()
+      },
+      onTurn = { text -> turn(this, text) }
+    )
+
+    fun reset() = turns.reset()
   }
 
   init {
@@ -102,6 +136,91 @@ internal class LiveCall(
     transcriber.execute { attempt { peel = PeelTranscriber(context) } }
     judge.execute { attempt { smartTurn = SmartTurn(context) } }
     Thread(::listen, "live-ears").start()
+  }
+
+  /** Starts another call. Existing calls stay on, muted, and this one starts unmuted. */
+  fun startCall(thread: String?): Int {
+    for (call in calls) {
+      call.mutedByDictation = false
+      if (!call.muted) {
+        call.muted = true
+        call.reset()
+      }
+    }
+    val call = Session(nextId++, thread)
+    calls += call
+    return call.id
+  }
+
+  /** The call for this thread, if any. A null target means a new, separate thread. */
+  fun findCallForThread(thread: String?): Int? =
+    if (thread == null) null else calls.firstOrNull { it.thread == thread }?.id
+
+  fun ids(): List<Int> = calls.map { it.id }
+
+  fun infos(): List<LiveCallInfo> = calls.map { LiveCallInfo(it.id, it.thread, it.muted) }
+
+  fun endCall(id: Int) {
+    val call = calls.firstOrNull { it.id == id } ?: return
+    calls -= call
+    call.reset()
+    call.voice.close()
+  }
+
+  fun setThread(id: Int, thread: String?) {
+    calls.firstOrNull { it.id == id }?.thread = thread
+  }
+
+  fun setMuted(id: Int, muted: Boolean) {
+    val call = calls.firstOrNull { it.id == id } ?: return
+    call.mutedByDictation = false
+    if (muted && !call.muted) call.reset()
+    call.muted = muted
+  }
+
+  /** Dictation takes the microphone: every call mutes; the ones it muted come back afterwards. */
+  fun setDictation(active: Boolean) {
+    for (call in calls) {
+      if (active) {
+        if (!call.muted) {
+          call.muted = true
+          call.mutedByDictation = true
+          call.reset()
+        }
+      } else if (call.mutedByDictation) {
+        call.mutedByDictation = false
+        call.muted = false
+      }
+    }
+  }
+
+  /** While dictating into the same thread, the dictation owns the message; the call only hears. */
+  fun setHeld(id: Int, held: Boolean) {
+    val call = calls.firstOrNull { it.id == id } ?: return
+    if (call.held == held) return
+    call.held = held
+    if (!held) call.reset()
+  }
+
+  fun say(id: Int, line: String, name: String, speed: Float) {
+    val call = calls.firstOrNull { it.id == id } ?: return
+    call.voiceName = name
+    hurry.now()
+    call.voice.say(line, name, speed)
+  }
+
+  fun setWorking(id: Int, value: Boolean) {
+    calls.firstOrNull { it.id == id }?.working = value
+  }
+
+  private fun turn(call: Session, text: String) {
+    Log.i(LIVE_TAG, "turn over ${SystemClock.elapsedRealtime() - quietAt} ms after the last word")
+    if (text.isEmpty()) {
+      call.voice.resume()
+      return
+    }
+    call.voice.drop()
+    if (!call.held) onSaid(call.id, text)
   }
 
   private fun route() {
@@ -118,6 +237,22 @@ internal class LiveCall(
     Log.e(LIVE_TAG, "The call failed", error)
     if (open) main.post { if (open) onError(error) }
     null
+  }
+
+  private fun decode(audio: FloatArray): String {
+    val began = SystemClock.elapsedRealtime()
+    hurry.now()
+    return attempt { peel?.decode(audio) }.orEmpty().also {
+      Log.i(LIVE_TAG, "wrote ${audio.size / 16} ms in ${SystemClock.elapsedRealtime() - began} ms")
+    }
+  }
+
+  private fun judgeFinished(audio: FloatArray): Float {
+    val began = SystemClock.elapsedRealtime()
+    hurry.now()
+    return (attempt { smartTurn?.finished(audio) } ?: 1f).also {
+      Log.i(LIVE_TAG, "finished $it in ${SystemClock.elapsedRealtime() - began} ms")
+    }
   }
 
   private fun listen() {
@@ -137,59 +272,35 @@ internal class LiveCall(
         numThreads = 1
       )
     )
-    var quietAt = 0L
-    val turns = SpokenTurns(
-      transcribe = { audio ->
-        val began = SystemClock.elapsedRealtime()
-        hurry.now()
-        attempt { peel?.decode(audio) }.orEmpty().also {
-          Log.i(LIVE_TAG, "wrote ${audio.size / 16} ms in ${SystemClock.elapsedRealtime() - began} ms")
-        }
-      },
-      finished = { audio ->
-        val began = SystemClock.elapsedRealtime()
-        hurry.now()
-        (attempt { smartTurn?.finished(audio) } ?: 1f).also {
-          Log.i(LIVE_TAG, "finished $it in ${SystemClock.elapsedRealtime() - began} ms")
-        }
-      },
-      transcriber = { if (open) transcriber.execute(it) },
-      judge = { if (open) judge.execute(it) },
-      onVoice = {
-        voice.hold()
-        voiceName?.let(speech::prepare)
-        hurry.prepare()
-      },
-      onTurn = { text ->
-        Log.i(LIVE_TAG, "turn over ${SystemClock.elapsedRealtime() - quietAt} ms after the last word")
-        if (text.isEmpty()) {
-          voice.resume()
-        } else {
-          voice.drop()
-          onSaid(text)
-        }
-      }
-    )
     val samples = FloatArray(LIVE_FRAME)
+    val silence = FloatArray(LIVE_FRAME)
     var shown = 0
     try {
       while (open) {
         if (!ears.read(samples)) error("The microphone stopped.")
         if (phoneCall) continue
+        val active = calls.toList()
         // Without echo removal the phone would answer itself.
-        val replying = voice.speaking
-        if (replying && !ears.hearsPastTheVoice) samples.fill(0f)
+        if (active.any { it.voice.speaking } && !ears.hearsPastTheVoice) samples.fill(0f)
         val chance = detector.compute(samples)
         if (chance >= 0.35f) quietAt = SystemClock.elapsedRealtime()
-        turns.frame(samples, chance, replying)
-        if (shown++ % 2 == 0) show(samples, turns.talking, replying)
+        for (call in active) {
+          if (call.muted) continue
+          val replying = call.voice.speaking
+          val muffled = replying && !ears.hearsPastTheVoice
+          call.turns.frame(if (muffled) silence else samples, if (muffled) 0f else chance, replying)
+        }
+        if (shown++ % 2 == 0) show(samples, active)
       }
     } finally {
       detector.release()
     }
   }
 
-  private fun show(samples: FloatArray, talking: Boolean, replying: Boolean) {
+  private fun show(samples: FloatArray, active: List<Session>) {
+    val talking = active.any { !it.muted && it.turns.talking }
+    val replying = active.any { it.voice.speaking }
+    val working = active.any { it.working }
     val state = when {
       talking -> LiveState.LISTENING
       replying -> LiveState.SPEAKING
@@ -198,25 +309,20 @@ internal class LiveCall(
     }
     val level = when (state) {
       LiveState.LISTENING -> minOf(1f, sqrt(samples.sumOf { (it * it).toDouble() } / samples.size).toFloat() * 10)
-      LiveState.SPEAKING -> voice.level()
+      LiveState.SPEAKING -> active.maxOfOrNull { it.voice.level() } ?: 0f
       LiveState.WORKING -> 0f
     }
     main.post { if (open) onState(state, level) }
   }
 
-  fun say(line: String, name: String, speed: Float) {
-    voiceName = name
-    hurry.now()
-    if (open) voice.say(line, name, speed)
-  }
-
-  /** Stops the reply that is playing. */
-  fun quiet() = voice.drop()
-
   override fun close() {
     open = false
     hurry.close()
-    voice.close()
+    for (call in calls.toList()) {
+      call.reset()
+      call.voice.close()
+    }
+    calls.clear()
     manager.unregisterAudioDeviceCallback(devices)
     manager.removeOnModeChangedListener(modes)
     manager.clearCommunicationDevice()

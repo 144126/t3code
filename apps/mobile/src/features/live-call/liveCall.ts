@@ -1,5 +1,6 @@
 import { setBackgroundUse } from "@t3tools/client-runtime/connection";
 import { CommandId, EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { voiceInputBlocksSubmission } from "@t3tools/client-runtime/voice-input";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
 import { DEFAULT_PROVIDER_INTERACTION_MODE } from "@t3tools/contracts/providerPolicy";
@@ -31,6 +32,7 @@ import {
 } from "../../state/threads";
 import { ensureComposerDraftsLoaded } from "../../state/use-composer-drafts";
 import { threadDeepLinkOnScreen } from "../agent-awareness/notificationPayload";
+import { voiceInputAtom } from "../voice-input/VoiceInputProvider";
 import { readAloudController } from "../read-aloud/playback";
 import { newThreadMessage } from "./newThreadMessage";
 import { speakable } from "./speakable";
@@ -126,27 +128,36 @@ class Conversation {
 
   constructor(
     private readonly native: LiveCallModule,
+    readonly id: number,
     private ref: ScopedThreadRef | null,
     private readonly openThread: (ref: ScopedThreadRef) => void,
   ) {
-    // Without this the connection is closed soon after the user leaves the app.
-    setBackgroundUse(
-      CALL_WORK,
-      ref
-        ? [ref.environmentId]
-        : appAtomRegistry
-            .get(environmentProjects.projectsAtom)
-            .map(({ environmentId }) => environmentId),
-    );
     if (ref) {
       this.failed = this.failedRun(ref);
       this.follow(ref);
     }
   }
 
+  addBackgroundEnvironments(environments: Set<EnvironmentId>): void {
+    if (this.ref) {
+      environments.add(this.ref.environmentId);
+      return;
+    }
+    for (const project of appAtomRegistry.get(environmentProjects.projectsAtom)) {
+      environments.add(project.environmentId);
+    }
+  }
+
+  matchesDictationOwner(ownerKey: string | null): boolean {
+    return (
+      this.ref !== null &&
+      ownerKey !== null &&
+      ownerKey === `${this.ref.environmentId}:${this.ref.threadId}`
+    );
+  }
+
   close() {
     this.closed = true;
-    setBackgroundUse(CALL_WORK, []);
     for (const release of this.releases) release();
   }
 
@@ -184,12 +195,12 @@ class Conversation {
       this.say("The agent stopped with an error.");
     }
     const shell = appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
-    void this.native.working(this.waiting || shell?.runtime?.activeRunId != null);
+    void this.native.working(this.id, this.waiting || shell?.runtime?.activeRunId != null);
   }
 
   private stopWaiting() {
     this.waiting = false;
-    void this.native.working(false);
+    void this.native.working(this.id, false);
   }
 
   private read(items: Items) {
@@ -212,13 +223,14 @@ class Conversation {
     const settings = voiceSettings();
     if (!phononSpeech) return;
     const voice = phononSpeech.voice(settings);
-    for (const line of phononSpeech.lines(text)) void this.native.say(line, voice, settings.speed);
+    for (const line of phononSpeech.lines(text))
+      void this.native.say(this.id, line, voice, settings.speed);
   }
 
   /** In order, as the first message makes the thread that the next ones go to. */
   heard(text: string) {
     this.waiting = true;
-    void this.native.working(true);
+    void this.native.working(this.id, true);
     this.sending = this.sending
       .then(() => this.send(text))
       .catch((error: unknown) => {
@@ -247,9 +259,10 @@ class Conversation {
       this.ref = created;
       this.introduced = true;
       if (this.closed) return;
-      setBackgroundUse(CALL_WORK, [created.environmentId]);
       this.follow(created);
-      void this.native.setCallThread(threadKey(created));
+      refreshBackgroundUse();
+      syncDictationState();
+      void this.native.setCallThread(this.id, threadKey(created));
       if (AppState.currentState === "active") this.openThread(created);
       return;
     }
@@ -282,7 +295,17 @@ class Conversation {
   }
 }
 
-let conversation: Conversation | null = null;
+const conversations = new Map<number, Conversation>();
+let syncDictationState: () => void = () => {};
+
+/** Without this a connection closes soon after the user leaves the app, for every live call. */
+function refreshBackgroundUse() {
+  const environments = new Set<EnvironmentId>();
+  for (const conversation of conversations.values()) {
+    conversation.addBackgroundEnvironments(environments);
+  }
+  setBackgroundUse(CALL_WORK, [...environments]);
+}
 
 function handle(
   native: LiveCallModule,
@@ -290,24 +313,33 @@ function handle(
   open: (ref: ScopedThreadRef) => void,
 ) {
   switch (event.type) {
-    case "call":
-      conversation?.close();
+    case "call": {
       readAloudController.stop();
       // A connection can die unnoticed while the app sleeps; the first words should not find out.
       wakeConnections();
-      conversation = new Conversation(
+      const conversation = new Conversation(
         native,
+        event.id,
         event.thread === null ? null : parseThreadKey(event.thread),
         open,
       );
+      conversations.set(event.id, conversation);
+      refreshBackgroundUse();
+      syncDictationState();
       return;
+    }
     case "said":
-      conversation?.heard(event.text);
+      conversations.get(event.id)?.heard(event.text);
       return;
-    case "end":
-      conversation?.close();
-      conversation = null;
+    case "end": {
+      const conversation = conversations.get(event.id);
+      if (!conversation) return;
+      conversations.delete(event.id);
+      conversation.close();
+      refreshBackgroundUse();
+      syncDictationState();
       return;
+    }
     case "threads":
       sendThreads(native);
       return;
@@ -346,6 +378,10 @@ async function showButton(native: LiveCallModule) {
     end: m(msg("End live call")),
     newThread: m(msg("New thread")),
     notification: m(msg("Live call button is on")),
+    calls: m(msg("Live calls")),
+    mute: m(msg("Mute")),
+    unmute: m(msg("Unmute")),
+    endCall: m(msg("End")),
   });
 }
 
@@ -370,6 +406,24 @@ export function installLiveCall(navigate: (href: string) => void): () => void {
       if (event.type === "rest") return;
     }
   });
+  const voiceInput = appAtomRegistry.get(voiceInputAtom).session;
+  let sentDictation: boolean | null = null;
+  syncDictationState = () => {
+    const snapshot = voiceInput.getSnapshot();
+    const active = voiceInputBlocksSubmission(snapshot.state);
+    for (const conversation of conversations.values()) {
+      void native.setHeld(
+        conversation.id,
+        active && conversation.matchesDictationOwner(snapshot.ownerKey),
+      );
+    }
+    if (active !== sentDictation) {
+      sentDictation = active;
+      void native.setDictation(active);
+    }
+  };
+  const unsubscribeDictation = voiceInput.subscribe(syncDictationState);
+  syncDictationState();
   const update = () =>
     void showButton(native).catch((error: unknown) =>
       console.warn("[live-call] could not show the button", error),
@@ -381,5 +435,9 @@ export function installLiveCall(navigate: (href: string) => void): () => void {
   return () => {
     unsubscribe();
     appState.remove();
+    unsubscribeDictation();
+    syncDictationState = () => {};
+    sentDictation = null;
+    void native.setDictation(false);
   };
 }
