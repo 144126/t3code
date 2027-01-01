@@ -10,8 +10,8 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import { ENCODE_SLICE_SAMPLES, mp3Kbps, pcm16Mono, peakLimiter } from "./synthesisAudio.ts";
 
-export const PHONON_SPEECH_MODEL_ID = "phonon-4.5m-en-9voices";
-export const PHONON_DEFAULT_VOICE = "Tilly";
+export const PHONON_SPEECH_MODEL_ID = "phonon-13.3m-en";
+export const PHONON_DEFAULT_VOICE = "Juniper";
 export const PHONON_VOICES = [
   "Tilly",
   "Reuben",
@@ -69,7 +69,6 @@ export const PHONON_MODELS: ReadonlyArray<PhononModelSpec> = [
     description: "Smallest, lowest-memory local English speech (11.5 MB q8, 9 built-in voices).",
     defaultVoice: "Tilly",
     voices: PHONON_VOICES,
-    recommended: true,
   },
   {
     id: "phonon-6.8m-en",
@@ -86,8 +85,12 @@ export const PHONON_MODELS: ReadonlyArray<PhononModelSpec> = [
     description: "Compact local English speech with stronger text normalization (22.1 MB q8).",
     defaultVoice: "Juniper",
     voices: PHONON_CATALOG_VOICES,
+    recommended: true,
   },
 ];
+
+export const PHONON_DEFAULT_MODEL =
+  PHONON_MODELS.find((model) => model.id === PHONON_SPEECH_MODEL_ID) ?? PHONON_MODELS[0]!;
 
 export function resolvePhononModel(modelId: string): PhononModelSpec | undefined {
   if (modelId === "phonon-31m-en") return PHONON_MODELS[0];
@@ -162,7 +165,7 @@ except Exception as error:
     send({"type": "ready", "ok": False, "error": f"Phonon needs ptts and numpy for {sys.executable}: {error}"})
     sys.exit(1)
 
-MODEL = os.environ.get("T3_PHONON_MODEL", "hf://gradium/phonon-4.5m-en-9voices")
+MODEL = os.environ.get("T3_PHONON_MODEL", "hf://gradium/phonon-13.3m-en")
 QUANT = os.environ.get("T3_PHONON_QUANT", "q8")
 THREADS = int(os.environ.get("T3_PHONON_THREADS", "4"))
 
@@ -211,7 +214,7 @@ while True:
     if msg is None:
         break
     req_id = msg.get("id")
-    voice = msg.get("voice") or "Tilly"
+    voice = msg.get("voice") or "Juniper"
     lines = msg.get("lines") or []
     try:
         for line in lines:
@@ -300,7 +303,7 @@ export async function loadPhononSpeechModel(options: {
     stdio: ["pipe", "pipe", "pipe"],
     env: {
       ...process.env,
-      T3_PHONON_MODEL: options.model?.hfModel ?? PHONON_MODELS[0]!.hfModel,
+      T3_PHONON_MODEL: options.model?.hfModel ?? PHONON_DEFAULT_MODEL.hfModel,
       T3_PHONON_THREADS: String(options.threads ?? 4),
     },
   });

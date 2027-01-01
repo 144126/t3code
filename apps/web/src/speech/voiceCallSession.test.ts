@@ -56,8 +56,8 @@ const THREAD_SHELL_ATOM = {} as never;
 const TEST_SETTINGS = {
   readAloud: {
     provider: "local",
-    model: "phonon-4.5m-en-9voices",
-    voice: "Tilly",
+    model: "phonon-13.3m-en",
+    voice: "Juniper",
     speed: 1.5,
     language: "en",
     skipCodeBlocks: false,

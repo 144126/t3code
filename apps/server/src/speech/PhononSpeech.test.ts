@@ -5,7 +5,13 @@ import * as NodePath from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
 
-import { loadPhononSpeechModel, PHONON_MODELS } from "./PhononSpeech.ts";
+import {
+  loadPhononSpeechModel,
+  PHONON_DEFAULT_MODEL,
+  PHONON_MODELS,
+  PHONON_SPEECH_MODEL_ID,
+  resolvePhononModel,
+} from "./PhononSpeech.ts";
 
 function writeFakePhononPython(directory: string): string {
   const script = NodePath.join(directory, "fake-phonon-python");
@@ -39,6 +45,15 @@ for raw in sys.stdin:
 }
 
 describe("PhononSpeech", () => {
+  it("uses Phonon 13.3M as the default model", () => {
+    expect(PHONON_SPEECH_MODEL_ID).toBe("phonon-13.3m-en");
+    expect(PHONON_DEFAULT_MODEL.hfModel).toBe("hf://gradium/phonon-13.3m-en");
+    expect(resolvePhononModel(PHONON_SPEECH_MODEL_ID)).toMatchObject({
+      name: "Phonon 13.3M",
+      recommended: true,
+    });
+  });
+
   it("emits MP3 chunks as unsigned bytes even though lamejs returns Int8Array", async () => {
     const tempDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-phonon-test-"));
     const previousPython = process.env.T3_PHONON_PYTHON;

@@ -54,8 +54,8 @@ export const READ_ALOUD_SPEEDS = [0.75, 1, 1.25, 1.5] as const;
 export const DEFAULT_READ_ALOUD_SETTINGS: ReadAloudSettings = {
   provider: "local",
   environmentId: null,
-  model: "phonon-4.5m-en-9voices",
-  voice: "Tilly",
+  model: "phonon-13.3m-en",
+  voice: "Juniper",
   speed: 1,
   language: "auto",
   skipCodeBlocks: true,
