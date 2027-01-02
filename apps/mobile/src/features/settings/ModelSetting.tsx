@@ -94,7 +94,6 @@ export function SettingsModelRouteScreen({
   const { setting } = route.params;
   const gt = useGT();
   const m = useMessages();
-  const navigation = useNavigation();
   const configs = useAtomValue(environmentServerConfigsAtom);
   const { targets, projectSelected } = useScopedSettingsTargets();
   const modelTargets = useModelSettingTargets(targets);
@@ -180,7 +179,6 @@ export function SettingsModelRouteScreen({
       onUpdateOptionSelections={(options) => {
         if (selection) save({ ...selection, options });
       }}
-      onClose={() => navigation.goBack()}
     />
   );
 }

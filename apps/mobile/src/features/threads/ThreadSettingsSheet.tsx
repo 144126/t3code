@@ -29,7 +29,6 @@ import {
   normalizeSelectionOptions,
 } from "@t3tools/shared/model";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { type NativeStackNavigationProp } from "@react-navigation/native-stack";
 import * as Haptics from "expo-haptics";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import {
@@ -309,7 +308,6 @@ type ThreadSettingsSessionProps = {
   readonly onPromptChange: (prompt: string) => void;
   readonly reportedModelSelection?: ModelSelection | null;
   readonly onSelectModel: (option: ModelOption) => void;
-  readonly onClose: () => void;
   readonly restoreSelection?: (selection: ModelSelection) => ModelSelection;
   readonly onUpdateOptionSelections: (selections: ReadonlyArray<ProviderOptionSelection>) => void;
   /** Left out where only a model is chosen. */
@@ -319,8 +317,6 @@ type ThreadSettingsSessionProps = {
   readonly textGeneration?: boolean;
   /** A first row for choosing no model. */
   readonly noModel?: NoModelChoice;
-  /** Keeps the picker sheet open after selecting a model so options/effort can be changed too. */
-  readonly keepOpenOnSelect?: boolean;
 };
 
 type NoModelChoice = {
@@ -610,9 +606,6 @@ function ThreadSettingsSessionProvider(
         if (mode !== props.runtimeMode) props.onUpdateRuntimeMode?.(mode);
       }
     }
-    if (!props.keepOpenOnSelect) {
-      props.onClose();
-    }
   };
 
   const environmentId = props.environmentId;
@@ -635,7 +628,6 @@ function ThreadSettingsSessionProvider(
       onSelect: () => {
         void Haptics.selectionAsync();
         props.noModel?.onSelect();
-        props.onClose();
       },
     },
     displayedDescriptors,
@@ -1383,7 +1375,6 @@ export function ExistingThreadSettingsRouteScreen({
   route,
 }: StaticScreenProps<ExistingThreadSettingsRouteParams>) {
   const m = useMessages();
-  const navigation = useNavigation<NativeStackNavigationProp<Record<string, object | undefined>>>();
   // Reads the same environmentId/threadId params as the Thread route beneath it.
   const { selectedThread, selectedThreadDetailRef, selectedEnvironmentRuntime } =
     useThreadSelection();
@@ -1450,14 +1441,12 @@ export function ExistingThreadSettingsRouteScreen({
       }}
       runtimeMode={threadDraftSettings.runtimeMode ?? selectedThread.runtimeMode}
       onUpdateRuntimeMode={(runtimeMode) => updateComposerDraftSettings(threadKey, { runtimeMode })}
-      onClose={() => navigation.goBack()}
     />
   );
 }
 
 export function NewTaskThreadSettingsRouteScreen() {
   const flow = useNewTaskFlow();
-  const navigation = useNavigation<NativeStackNavigationProp<Record<string, object | undefined>>>();
 
   return (
     <ThreadSettingsPickerScreen
@@ -1473,7 +1462,6 @@ export function NewTaskThreadSettingsRouteScreen() {
       onUpdateOptionSelections={flow.setSelectedModelOptions}
       runtimeMode={flow.runtimeMode}
       onUpdateRuntimeMode={flow.setRuntimeMode}
-      onClose={() => navigation.goBack()}
     />
   );
 }

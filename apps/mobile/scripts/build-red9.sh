@@ -2,7 +2,7 @@
 # Builds our Android app, with Peel to listen and Phonon to speak, for fdroid.red9.me. ~/i/fdroid/publish t3code runs this.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-export T3CODE_RED9_VERSION_CODE=5 # raise it for every release
+export T3CODE_RED9_VERSION_CODE=6 # raise it for every release
 export APP_VARIANT=production EXPO_NO_GIT_STATUS=1 NODE_ENV=production NODE_OPTIONS=--max-old-space-size=4096
 export ANDROID_HOME=${ANDROID_HOME:-$HOME/sdk/android}
 # Phonon's files are only given to accounts that accepted its licence.

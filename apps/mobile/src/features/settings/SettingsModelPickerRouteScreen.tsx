@@ -1,4 +1,4 @@
-import { type StaticScreenProps, useNavigation } from "@react-navigation/native";
+import { type StaticScreenProps } from "@react-navigation/native";
 import { scopedSettingsAreMixed } from "@t3tools/client-runtime/scoped-settings";
 import {
   modelKeptNote,
@@ -28,7 +28,6 @@ export function SettingsModelPickerRouteScreen({
 }: StaticScreenProps<{ readonly setting: SourceControlModelSetting }>) {
   const gt = useGT();
   const m = useMessages();
-  const navigation = useNavigation();
   const { setting } = route.params;
   const { availability, write } = useScopedSettingsTargets();
   const { targets } = availability([setting]);
@@ -90,7 +89,6 @@ export function SettingsModelPickerRouteScreen({
       onUpdateOptionSelections={(options) => {
         if (selection) pick({ ...selection, options });
       }}
-      onClose={() => navigation.goBack()}
     />
   );
 }

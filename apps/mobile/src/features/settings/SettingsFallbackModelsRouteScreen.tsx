@@ -438,7 +438,6 @@ export function SettingsFallbackModelPickerRouteScreen({
 >) {
   const gt = useGT();
   const m = useMessages();
-  const navigation = useNavigation();
   const configs = useAtomValue(environmentServerConfigsAtom);
   const { targets } = useScopedSettingsTargets();
   const modelTargets = useModelSettingTargets(targets);
@@ -568,7 +567,6 @@ export function SettingsFallbackModelPickerRouteScreen({
       selectedModel={selection}
       prompt=""
       onPromptChange={() => {}}
-      keepOpenOnSelect
       {...(canRemoveActive
         ? {
             noModel: {
@@ -587,7 +585,6 @@ export function SettingsFallbackModelPickerRouteScreen({
       onUpdateOptionSelections={(options) => {
         if (selection) handleSelectModel({ ...selection, options });
       }}
-      onClose={() => navigation.goBack()}
     />
   );
 }
