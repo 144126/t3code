@@ -27,6 +27,7 @@ import { type EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state
 import {
   formatWorkingDurationLabel,
   resolveThreadProviderStack,
+  threadRuntimeCanArchive,
   workingDurationShownMs,
 } from "@t3tools/client-runtime/state/models";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
@@ -40,6 +41,7 @@ import type { TimestampFormat } from "@t3tools/contracts/settings";
 import {
   AlarmClockIcon,
   AlarmClockOffIcon,
+  ArchiveIcon,
   ArrowRightLeftIcon,
   BotIcon,
   CheckIcon,
@@ -54,7 +56,6 @@ import {
   PinOffIcon,
   SquarePenIcon,
   TerminalIcon,
-  Trash2Icon,
   Undo2Icon,
   UnplugIcon,
   XIcon,
@@ -980,7 +981,7 @@ type SidebarThreadRowProps = {
   ) => void;
   onUnsettle: (threadRef: ScopedThreadRef) => void;
   onSnooze: (threadRef: ScopedThreadRef, preset: Pick<SnoozePreset, "snoozedUntil">) => void;
-  onDelete: (threadRef: ScopedThreadRef) => void;
+  onArchive: (threadRef: ScopedThreadRef) => void;
   onUnsnooze: (threadRef: ScopedThreadRef) => void;
   onUnpin: (threadRef: ScopedThreadRef) => void;
   onAcknowledgeWoke: (threadRef: ScopedThreadRef, visitedAt: string) => void;
@@ -1061,7 +1062,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     onCancelRename,
     onCommitRename,
     onContextMenu,
-    onDelete,
+    onArchive,
     onFileDropThreads,
     onRenameTitleChange,
     onSettle,
@@ -1303,12 +1304,19 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const handleSnoozePreset = (preset: Pick<SnoozePreset, "snoozedUntil">) => {
     onSnooze(threadRef, preset);
   };
-  const handleDeleteClick = (event: ReactMouseEvent) => {
+  const canArchive = canOperateThread && threadRuntimeCanArchive(thread.runtime);
+  const archiveDisabledReason = !canOperateThread
+    ? gt`Cannot archive thread`
+    : !threadRuntimeCanArchive(thread.runtime)
+      ? gt`Stop thread before archiving`
+      : null;
+  const handleArchiveClick = (event: ReactMouseEvent) => {
     event.preventDefault();
     event.stopPropagation();
-    onDelete(threadRef);
+    if (!canArchive) return;
+    onArchive(threadRef);
   };
-  const handleDeletePointerDown = (event: ReactPointerEvent) => {
+  const handleArchivePointerDown = (event: ReactPointerEvent) => {
     event.stopPropagation();
   };
   // Defer each menu root until the first interaction with its row. Keep it
@@ -1348,29 +1356,37 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   // Closing here, not just masking, keeps the menu from reopening when the button returns.
   if (snoozeMenuOpenRaw && !showSnoozeButton) setSnoozeMenuOpen(false);
   const snoozeMenuOpen = snoozeMenuOpenRaw && showSnoozeButton;
-  // Deletion from the row is immediate: no confirmation dialog, matching the trash button.
-  const deleteButton = (
+  // Archiving from the row is immediate and undoable via the toast notice.
+  const archiveButton = canOperateThread ? (
     <SharedTooltipTrigger
       side="right"
       render={
         <button
           type="button"
-          aria-label={gt`Delete thread`}
-          onClick={handleDeleteClick}
-          onPointerDown={handleDeletePointerDown}
+          aria-label={archiveDisabledReason ?? gt`Archive thread`}
+          aria-disabled={!canArchive || undefined}
+          onClick={handleArchiveClick}
+          onPointerDown={handleArchivePointerDown}
           onDoubleClick={(event) => event.stopPropagation()}
-          className="inline-flex h-full cursor-pointer items-center gap-1 rounded-md bg-transparent px-1.5 text-xs text-muted-foreground hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          className={cn(
+            "inline-flex h-full items-center gap-1 rounded-md bg-transparent px-1.5 text-xs text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+            canArchive ? "cursor-pointer hover:text-foreground" : "cursor-not-allowed opacity-40",
+          )}
         />
       }
       label={
-        <>
-          <T>Delete thread</T>
-        </>
+        archiveDisabledReason ? (
+          <>{archiveDisabledReason}</>
+        ) : (
+          <>
+            <T>Archive thread</T>
+          </>
+        )
       }
     >
-      <Trash2Icon className="size-3.5" />
+      <ArchiveIcon className="size-3.5" />
     </SharedTooltipTrigger>
-  );
+  ) : null;
   const prepareSnooze =
     showSnoozeButton && !snoozePrepared
       ? (event: ReactPointerEvent | ReactFocusEvent) => {
@@ -2257,7 +2273,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                       ) : null}
                     </>
                   )}
-                  {deleteButton}
+                  {archiveButton}
                 </span>
                 {jumpHintLabel ? <JumpHintBadge label={jumpHintLabel} /> : null}
               </span>
@@ -2428,7 +2444,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                       <T>Settle</T>
                     </SharedTooltipTrigger>
                   ) : null}
-                  {deleteButton}
+                  {archiveButton}
                 </span>
                 {jumpHintLabel ? <JumpHintBadge label={jumpHintLabel} /> : null}
               </span>

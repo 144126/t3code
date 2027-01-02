@@ -1225,7 +1225,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     keys: ReadonlySet<string>;
   } | null>(null);
   const snoozingThreadKeysRef = useRef(new Set<string>());
-  const deletingThreadKeysRef = useRef(new Set<string>());
+  const archivingThreadKeysRef = useRef(new Set<string>());
   const removeFromSelection = useThreadSelectionStore((s) => s.removeFromSelection);
   const openAddProjectCommandPalette = useStableCallback(() => {
     if (isMobile) setOpenMobile(false);
@@ -2109,20 +2109,27 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       }
     })();
   };
-  const attemptDelete = useStableCallback((threadRef: ScopedThreadRef) => {
+  const attemptArchive = useStableCallback((threadRef: ScopedThreadRef) => {
     void (async () => {
       const threadKey = scopedThreadKey(threadRef);
-      if (deletingThreadKeysRef.current.has(threadKey)) return;
-      deletingThreadKeysRef.current.add(threadKey);
-      const result = await deleteThread(threadRef, { skipWorktreeCleanupPrompt: true });
-      deletingThreadKeysRef.current.delete(threadKey);
+      if (archivingThreadKeysRef.current.has(threadKey)) return;
+      archivingThreadKeysRef.current.add(threadKey);
+      let didArchive = false;
+      const result = await archiveThread(threadRef, {
+        onArchived: () => {
+          didArchive = true;
+        },
+      });
+      archivingThreadKeysRef.current.delete(threadKey);
       if (result._tag === "Failure") {
         if (!isAtomCommandInterrupted(result) && readThreadShell(threadRef) !== null) {
           const error = squashAtomCommandFailure(result);
           toastManager.add(
             stackedThreadToast({
               type: "error",
-              title: gt`Failed to delete thread`,
+              title: didArchive
+                ? gt`Thread archived, but navigation failed`
+                : gt`Failed to archive thread`,
               description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
             }),
           );
@@ -4302,7 +4309,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           onActionSweepStart={startActionSweep}
                           onUnsettle={attemptUnsettle}
                           onSnooze={attemptSnooze}
-                          onDelete={attemptDelete}
+                          onArchive={attemptArchive}
                           onUnsnooze={attemptUnsnooze}
                           onUnpin={attemptUnpin}
                           onAcknowledgeWoke={acknowledgeWoke}

@@ -2495,7 +2495,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     </View>
   ) : null;
 
-  const cardContent = (
+  const cardContent = (close?: () => void) => (
     <ThreadRowLines
       content={rowItemContent}
       layout={
@@ -2541,6 +2541,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
           </>
         ) : undefined
       }
+      topEndAction={renderArchiveButton(close ?? (() => {}))}
       status={statusNode}
       belowTitle={
         props.searchMatch ? (
@@ -2558,36 +2559,37 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   // Keep one View around ThreadRowLines so sync/busy opacity changes do not remount its subtree mid-tap.
   // Not collapsable: without an opacity Android drops the native view, and a quick change back can
   // leave the row's old status text on screen under the new one.
-  const dimmedCardContent = (
+  const dimmedCardContent = (close: () => void) => (
     <View
       collapsable={false}
       style={fadeCard ? FADED_CARD_STYLE : syncDimmed ? SYNC_DIMMED_STYLE : undefined}
     >
-      {cardContent}
+      {cardContent(close)}
     </View>
   );
 
-  const fadedCardContent = props.outline ? (
-    <View>
-      <View className="pl-2" style={{ marginLeft: metrics.projectIconSize }}>
-        {dimmedCardContent}
-        {snoozedRow && snoozeWakeLabelText ? (
-          <Text className={cn("text-xs", rowItemContent.tone.text)}>{snoozeWakeLabelText}</Text>
-        ) : null}
+  const fadedCardContent = (close: () => void) =>
+    props.outline ? (
+      <View>
+        <View className="pl-2" style={{ marginLeft: metrics.projectIconSize }}>
+          {dimmedCardContent(close)}
+          {snoozedRow && snoozeWakeLabelText ? (
+            <Text className={cn("text-xs", rowItemContent.tone.text)}>{snoozeWakeLabelText}</Text>
+          ) : null}
+        </View>
       </View>
-    </View>
-  ) : (
-    dimmedCardContent
-  );
+    ) : (
+      dimmedCardContent(close)
+    );
 
-  const selectableCardContent =
+  const selectableCardContent = (close: () => void) =>
     selectionMode && !replacesProjectIcon ? (
       <View className="flex-row items-start gap-3">
         {selectionCheckbox}
-        <View className="min-w-0 flex-1">{fadedCardContent}</View>
+        <View className="min-w-0 flex-1">{fadedCardContent(close)}</View>
       </View>
     ) : (
-      fadedCardContent
+      fadedCardContent(close)
     );
 
   const showsSlimIssues =
@@ -2662,6 +2664,43 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       swipe?.onAccessibilityAction(event);
     },
   });
+  const showArchiveButton = !props.preview && !selectionMode && canOperateThread;
+  const canArchive = threadCanArchive(thread.runtime);
+  const renderArchiveButton = (close: () => void) =>
+    showArchiveButton ? (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={
+          canArchive
+            ? gt`Archive ${{ title: thread.title }}`
+            : gt`Stop ${{ title: thread.title }} before archiving`
+        }
+        accessibilityState={{ disabled: !canArchive }}
+        disabled={!canArchive}
+        hitSlop={10}
+        onPress={(event) => {
+          event.stopPropagation();
+          close();
+          handleArchive();
+        }}
+        onLongPress={() => undefined}
+        className="items-center justify-center rounded-md p-1"
+        style={({ pressed }) => ({
+          opacity: !canArchive ? 0.3 : pressed ? 0.45 : 0.72,
+        })}
+      >
+        <SymbolView
+          name="archivebox"
+          size={15}
+          tintColorClassName={
+            selected
+              ? selectedThreadRowColors.mutedIconTintClassName
+              : rowAppearance.tertiaryIconTintClassName
+          }
+          type="monochrome"
+        />
+      </Pressable>
+    ) : null;
   const rowContent = (close: () => void, accessibility?: ReturnType<typeof rowAccessibility>) =>
     variant === "card" || props.outline ? (
       <RowPressable
@@ -2690,10 +2729,12 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
           />
         ) : null}
         {sidebarPane ? (
-          selectableCardContent
+          selectableCardContent(close)
         ) : (
           <View>
-            <View className={THREAD_LIST_ROW_CONTENT_CLASS_NAME}>{selectableCardContent}</View>
+            <View className={THREAD_LIST_ROW_CONTENT_CLASS_NAME}>
+              {selectableCardContent(close)}
+            </View>
             {THREAD_LIST_ROW_DIVIDERS &&
             props.showTrailingDivider !== false &&
             (!grouped || props.groupEnd) ? (
@@ -2854,6 +2895,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
               {timeLabel}
             </Text>
           )}
+          {renderArchiveButton(close)}
         </View>
       </RowPressable>
     );
@@ -3244,6 +3286,7 @@ export function ThreadRowLines(props: {
   /** The run status. It takes the Time item's place, or ends the top line when Time is hidden. */
   readonly status?: ReactNode;
   readonly topTrailing?: ReactNode;
+  readonly topEndAction?: ReactNode;
   readonly belowTitle?: ReactNode;
 }) {
   const m = useMessages();
@@ -3289,7 +3332,8 @@ export function ThreadRowLines(props: {
     layout[line].some((token) => token.id === "time"),
   );
   const trailing = slotTime ? itemNode(slotTime) : timeShown ? null : status;
-  const showsTopTrailing = trailing !== null || Boolean(props.topTrailing);
+  const showsTopTrailing =
+    trailing !== null || Boolean(props.topTrailing) || Boolean(props.topEndAction);
   // Lines under the title start where the title text does.
   const titleTextInset = layout[titleLine]
     .slice(
@@ -3367,6 +3411,7 @@ export function ThreadRowLines(props: {
                 >
                   {props.topTrailing}
                   {trailing}
+                  {props.topEndAction}
                 </View>
               ) : null}
             </View>
